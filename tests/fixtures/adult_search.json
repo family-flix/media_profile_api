@@ -1,0 +1,42 @@
+[
+  {
+    "source": "javbus",
+    "html": "<a class=\"movie-box\" href=\"/ABC-123\"><img alt=\"Sample movie\" src=\"https://images.example/1.jpg\"><div class=\"photo-info\"><span>Sample movie</span></div></a>"
+  },
+  {
+    "source": "avmoo",
+    "html": "<a class=\"movie-card\" href=\"/cn/movie/abc123\"><img alt=\"Sample movie\" src=\"https://images.example/1.jpg\"><div class=\"movie-name\"><span>Sample movie</span></div></a>"
+  },
+  {
+    "source": "javlibrary",
+    "html": "<div class=\"videothumblist\"><div class=\"video\"><a href=\"./?v=abc123\"><img alt=\"Sample movie\" src=\"https://images.example/1.jpg\"><div class=\"title\">Sample movie</div></a></div></div>"
+  },
+  {
+    "source": "jabletv",
+    "html": "<div class=\"video-img-box\"><img src=\"https://images.example/1.jpg\"><div class=\"detail\"><h6 class=\"title\"><a href=\"/videos/abc-123/\">Sample movie</a></h6></div></div>"
+  },
+  {
+    "source": "pornhub",
+    "html": "<li class=\"pcVideoListItem\"><div class=\"phimage\"><a href=\"/view_video.php?viewkey=abc123\"><img src=\"https://images.example/1.jpg\"></a></div><div class=\"title\"><a href=\"/view_video.php?viewkey=abc123\">Sample movie</a></div></li>"
+  },
+  {
+    "source": "xvideos",
+    "html": "<div class=\"thumb-block\"><a href=\"/video.abc123/sample-movie\"><img src=\"https://images.example/1.jpg\"></a><p class=\"title\"><a href=\"/video.abc123/sample-movie\">Sample movie</a></p></div>"
+  },
+  {
+    "source": "youporn",
+    "html": "<article class=\"video-box\"><a href=\"/watch/123/sample-movie/\"><img src=\"https://images.example/1.jpg\"><span class=\"video-title-text\">Sample movie</span></a></article>"
+  },
+  {
+    "source": "redtube",
+    "html": "<li class=\"videoblock_list\"><a href=\"/123\"><img src=\"https://images.example/1.jpg\"><span class=\"video-title-text\">Sample movie</span></a></li>"
+  },
+  {
+    "source": "tube8",
+    "html": "<article class=\"video-box\"><a href=\"/porn-video/abc123/\"><img src=\"https://images.example/1.jpg\"><span class=\"video-title-text\">Sample movie</span></a></article>"
+  },
+  {
+    "source": "eporner",
+    "html": "<div id=\"vidresults\"><div class=\"mb\" data-id=\"123\"><div class=\"mbimg\"><a href=\"/video-abc123/sample-movie/\"><img src=\"https://images.example/1.jpg\"></a></div><div class=\"mbtit\"><a href=\"/video-abc123/sample-movie/\">Sample movie</a></div></div><div class=\"mb\"></div></div>"
+  }
+]

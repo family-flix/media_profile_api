@@ -1,0 +1,38 @@
+{
+  "totalCount": "208",
+  "pageNum": 1,
+  "totalPages": 21,
+  "hasMore": true,
+  "searchList": [
+    {
+      "doc_type": 23,
+      "name": "降临",
+      "keyword": "7683796062888283160",
+      "video_data": {
+        "series_id": "7683796062888283160",
+        "series_title": "降临",
+        "series_cover": "https://p6-novel.byteimg.com/novel-pic/7c77b220adbe32d7c0e75b37771a1fdd~tplv-shrink:640:0.image"
+      }
+    },
+    {
+      "doc_type": 23,
+      "name": "黑森林求生：只有我解锁三体科技",
+      "keyword": "7677784480471321662",
+      "video_data": {
+        "series_id": "7677784480471321662",
+        "series_title": "黑森林求生：只有我解锁三体科技",
+        "series_cover": "https://p3-novel.byteimg.com/novel-pic/5946bc215285d474996a2970d3e9fc8c~tplv-shrink:640:0.image"
+      }
+    },
+    {
+      "doc_type": 23,
+      "name": "归墟第一季",
+      "keyword": "7638987534483082265",
+      "video_data": {
+        "series_id": "7638987534483082265",
+        "series_title": "归墟第一季",
+        "series_cover": "https://p6-novel.byteimg.com/novel-pic/bedb12ff5b3716312f3b27b54d0c81cb~tplv-shrink:640:0.image"
+      }
+    }
+  ]
+}
