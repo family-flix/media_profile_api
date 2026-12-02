@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN" data-n="document">
+  <head data-n="head">
+    <meta charset="utf-8" data-n="charset">
+    <meta name="viewport" content="width=device-width, initial-scale=1" data-n="viewport">
+    <meta name="color-scheme" content="light" data-n="color-scheme">
+    <title data-n="page-title">影视资料 · FamilyFlix</title>
+    <link rel="stylesheet" href="/frontend/style.css" data-n="stylesheet">
+    <script type="module" src="/frontend/view.mjs" data-n="application"></script>
+  </head>
+  <body data-n="body">
+    <a href="#main" class="skip-link" data-n="skip-link">跳到搜索</a>
+    <header class="page-header" data-n="page-header">
+      <a class="brand" href="/" aria-label="FamilyFlix 首页" data-n="brand"><span class="brand-icon" aria-hidden="true" data-n="brand-icon">F</span>FamilyFlix</a>
+      <span class="service-state" id="service-state" role="status" data-n="service-state">正在连接来源…</span>
+    </header>
+    <main id="main" data-n="main">
+      <section class="search-section" aria-labelledby="heading" data-n="search-section">
+        <h1 id="heading" data-n="heading">影视资料</h1>
+        <p class="intro" data-n="intro">搜索电影、剧集与短剧，查看简介、演职员和分集。</p>
+        <form id="search-form" class="search-form" data-n="search-form">
+          <label for="keyword" class="sr-only" data-n="keyword-label">影视名称或关键词</label>
+          <span class="search-icon" aria-hidden="true" data-n="search-icon">⌕</span>
+          <input id="keyword" name="keyword" type="search" placeholder="输入影视名称，例如：三体" maxlength="160" required autocomplete="off" data-n="keyword-input">
+          <button type="submit" class="primary-button" id="search-button" data-n="search-button">搜索</button>
+        </form>
+        <div class="search-options" data-n="search-options">
+          <details class="source-picker" id="source-picker" data-n="source-picker">
+            <summary id="source-summary" data-n="source-summary">全部普通来源</summary>
+            <div class="source-panel" data-n="source-panel">
+              <div class="source-panel-header" data-n="source-panel-header">
+                <span data-n="source-help">勾选以限定来源，留空使用默认范围</span>
+                <button type="button" class="text-button" id="clear-sources" data-n="clear-sources">恢复默认</button>
+              </div>
+              <div id="source-options" class="source-options" data-n="source-options"></div>
+            </div>
+          </details>
+          <label class="adult-option" data-n="adult-option"><input type="checkbox" id="include-adult" data-n="adult-checkbox">包含成人来源</label>
+        </div>
+        <div id="scripts-error" role="alert" data-n="scripts-error"></div>
+      </section>
+      <section class="results-section" aria-labelledby="results-heading" data-n="results-section">
+        <div class="section-header" data-n="results-header">
+          <div data-n="results-title-group"><h2 id="results-heading" data-n="results-heading">搜索结果</h2><p id="results-caption" class="muted" aria-live="polite" data-n="results-caption">输入名称，开始查找影视资料。</p></div>
+          <nav class="pagination" aria-label="搜索结果翻页" id="pagination" hidden data-n="pagination">
+            <button type="button" id="previous-page" class="icon-button" aria-label="上一页" data-n="previous-page">‹</button>
+            <span id="page-label" data-n="page-label">第 1 页</span>
+            <button type="button" id="next-page" class="icon-button" aria-label="下一页" data-n="next-page">›</button>
+          </nav>
+        </div>
+        <div id="search-error" role="alert" data-n="search-error"></div>
+        <div id="source-status" data-n="source-status"></div>
+        <div id="results" class="results-strip" aria-busy="false" data-n="results"></div>
+        <p id="ordering-note" class="ordering-note" hidden data-n="ordering-note"></p>
+      </section>
+      <section id="detail" class="detail-section" aria-label="影视详情" aria-busy="false" data-n="detail-section">
+        <div class="detail-placeholder" data-n="detail-placeholder"><span class="placeholder-icon" aria-hidden="true" data-n="detail-placeholder-icon">▤</span><h2 data-n="detail-placeholder-title">在这里了解一部作品</h2><p data-n="detail-placeholder-help">点击上方海报，查看完整资料。</p></div>
+      </section>
+    </main>
+    <footer class="page-footer" data-n="page-footer"><span data-n="footer-brand">FamilyFlix 影视资料</span><span data-n="footer-note">资料与链接来自各来源网站</span></footer>
+  </body>
+</html>

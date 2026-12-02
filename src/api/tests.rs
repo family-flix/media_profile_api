@@ -57,6 +57,68 @@ const ITEM: &str =
     "return [{id:'1',media_type:'movie',title:ctx.keyword,homepage:'https://example.com/1'}]";
 
 #[tokio::test]
+async fn frontend_pages_and_allowlisted_assets_are_served_without_exposing_files() {
+    let (_directory, _state, router) = setup();
+    for path in [
+        "/",
+        "/profile",
+        "/profile/",
+        "/profile/home/index",
+        "/frontend/index.html",
+    ] {
+        let response = router
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            response.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        assert!(
+            std::str::from_utf8(&body)
+                .unwrap()
+                .contains("data-n=\"search-form\"")
+        );
+    }
+    for (path, content_type) in [
+        ("/frontend/style.css", "text/css"),
+        ("/frontend/model.mjs", "text/javascript"),
+        ("/frontend/view.mjs", "text/javascript"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            response.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .starts_with(content_type)
+        );
+    }
+    for path in [
+        "/.env",
+        "/frontend/.env",
+        "/frontend/model.test.mjs",
+        "/frontend/%2e%2e%2f.env",
+    ] {
+        let response = router
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
 async fn management_auth_hot_install_upgrade_delete_and_failed_upgrade() {
     let (_directory, _state, router) = setup();
     let one = source("fixture", "1.0", "video", ITEM);

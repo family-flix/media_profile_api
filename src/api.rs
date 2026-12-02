@@ -7,7 +7,7 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::get,
 };
 use serde::Deserialize;
@@ -49,6 +49,12 @@ impl AppState {
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
+        .route("/", get(frontend_page))
+        .route("/profile", get(frontend_page))
+        .route("/profile/", get(frontend_page))
+        .route("/profile/home/index", get(frontend_page))
+        .route("/frontend/index.html", get(frontend_page))
+        .route("/frontend/{asset}", get(frontend_asset))
         .route("/health", get(health))
         .route("/api/ping", get(health))
         .route("/search", get(search))
@@ -62,6 +68,36 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .with_state(state)
+}
+
+async fn frontend_page() -> Html<&'static str> {
+    Html(include_str!("../frontend/index.html"))
+}
+
+async fn frontend_asset(Path(asset): Path<String>) -> Response {
+    let (content_type, content) = match asset.as_str() {
+        "style.css" => (
+            "text/css; charset=utf-8",
+            include_str!("../frontend/style.css"),
+        ),
+        "view.mjs" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../frontend/view.mjs"),
+        ),
+        "model.mjs" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../frontend/model.mjs"),
+        ),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        [
+            ("content-type", content_type),
+            ("cache-control", "no-cache"),
+        ],
+        content,
+    )
+        .into_response()
 }
 
 struct ApiError(StatusCode, String);

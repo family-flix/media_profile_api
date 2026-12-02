@@ -19,7 +19,17 @@ cargo build --release --locked
 ./target/release/media-profile-api
 ```
 
-部署时同时保留 `scripts/`，或设置 `SCRIPTS_DIR` 指向可写的脚本目录。脚本不会从其他项目路径加载，不需要检出参考仓库。`npm run dev/build/start` 为 Cargo 命令的快捷入口；`npm test` 运行 Rust 测试。
+部署时同时保留 `scripts/`，或设置 `SCRIPTS_DIR` 指向可写的脚本目录。脚本不会从其他项目路径加载，不需要检出参考仓库。`npm run dev/build/start` 为 Cargo 命令的快捷入口；`npm test` 同时运行 Rust 和前端测试。
+
+## 前端页面
+
+服务启动后访问 **http://127.0.0.1:3201/**，旧地址 `/profile/home/index` 同样可用。页面布局参考原版的[电影资料](e1.png)和[剧集资料](e2.png)：上方搜索与横排海报，下方展示选中作品的简介、演职员和分集。
+
+前端源码位于 `frontend/`，使用纯 JavaScript ES 模块，无构建工具和第三方运行时依赖：`model.mjs` 管理接口请求、状态、翻页及请求取消，`view.mjs` 渲染页面并绑定交互，`style.css` 负责桌面和手机布局。页面通过同源 `/scripts`、`/search`、`/details` 接口工作，无需另启前端服务或配置跨域。静态资源编译进 Rust 程序，修改前端后需重新运行 `cargo run`；来源脚本仍然热加载。
+
+输入关键词搜索，可选择一个或多个来源，或勾选“包含成人来源”。不选择来源时使用服务默认聚合与排序。点击结果海报获取详情；剧集可切换季并查看分集，来源网站与分集链接在新标签页打开。部分来源失败会保留其他搜索结果并显示可展开的错误原因。查询条件保存在页面 URL，复制链接或刷新可恢复查询。翻页对应各来源的当前页，页面不推测完整页数。
+
+可用 Node.js 20+ 运行前端状态测试：`npm run test:frontend`。`npm test` 运行 Rust 和前端测试。
 
 ## 搜索与详情
 
@@ -94,9 +104,9 @@ Eporner 和 Pornhub 的网页搜索会用 HTTP 404 表示无匹配。脚本仅�
 
 ### Stash 社区详情脚本
 
-新增 `scripts/javdb.js`，将 Stash CommunityScrapers 的 JavDB 中英文规则改编为当前运行器可直接执行的纯 JS 来源，无需安装或运行 Stash。使用现有 `/search?...&sources=javdb` 搜索，再将返回的 id 原样交给 `/details?source=javdb&id=...`。它属于成人分类，默认聚合不启用。
+新增 `scripts/javdb.js`，将 Stash CommunityScrapers 的 JavDB 中英文规则改编为当前运行器可直接执行的纯 JS 来源，无需安装或运行 Stash。使用现有 `/search?...&sources=javdb` 搜索，再将返回的 id 原样交给 `/details?source=javdb&id=...`；也可以在前端来源菜单选择 JavDB 后查询和点击海报查看详情。它属于成人分类，默认聚合不启用。
 
-搜索返回标题、封面、站内 ID、作品编号 `catalog_number`。详情补充发行日期、时长（分钟）、原名、演员 `credits.cast`、导演 `credits.crew`、分类 `genres` 和片商/发行方 `production_companies`。来源分类没有 TMDB 编号时保持 id=null，不伪造评分或剧集季数；canonical URL 与请求 ID 不匹配会报错。
+搜索返回标题、封面、站内 ID、作品编号 `catalog_number`。详情补充发行日期、时长（分钟）、原名、演员 `credits.cast`、导演 `credits.crew`、分类 `genres` 和片商/发行方 `production_companies`。来源分类没有 TMDB 编号时保持 id=null，不伪造评分或剧集季数；canonical URL 与请求 ID 不匹配会报错。前端已展示编号、片商与导演。
 
 脚本声明可选 `cookie` 和 `language`（zh/en，默认 zh），例如 `SCRIPT_CONFIG={"javdb":{"language":"zh","cookie":"填写自己的有效 Cookie"}}`。实际配置仍通过环境变量或 `.env` 读取，修改配置后需重启服务；脚本内容可热更新。验证页、登录页和 403 会明确失败，该脚本不处理浏览器验证。
 
