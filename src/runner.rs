@@ -1,4 +1,8 @@
-use crate::registry::{Manifest, Script};
+use crate::{
+    browser::{BrowserSettings, BrowserState},
+    clearance::{ClearanceStore, CookieJar},
+    registry::{Manifest, Script},
+};
 use anyhow::{Context as _, Result, bail, ensure};
 use reqwest::{
     Url,
@@ -18,13 +22,35 @@ use std::{
     collections::BTreeMap,
     io::Read,
     net::IpAddr,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 const CORE: &str = include_str!("runtime/core.js");
 const CONFIG: &str = include_str!("runtime/config.js");
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Maps a declared capability to its module export name.
+pub fn handler_export(resource: &str, operation: &str) -> String {
+    match (resource, operation) {
+        ("media", "search") => "search".into(),
+        ("media", "details") => "details".into(),
+        ("media", "url") => "url".into(),
+        ("media", "fragment") => "fragment".into(),
+        _ => format!("{resource}_{operation}"),
+    }
+}
+
+fn parse_operation(operation: &str) -> Result<(String, String)> {
+    let (resource, operation) = match operation {
+        "search" => ("media", "search"),
+        "details" => ("media", "details"),
+        _ => operation
+            .split_once('.')
+            .context("operation must be search or resource.operation")?,
+    };
+    Ok((resource.to_string(), operation.to_string()))
+}
 
 pub fn public_ip(ip: IpAddr) -> bool {
     match ip {
@@ -85,7 +111,15 @@ struct FetchOptions {
     allow_not_found: bool,
 }
 
-fn checked_url(target: &str, domains: &[String]) -> Result<Url> {
+pub(crate) fn host_allowed(host: &str, domain: &str) -> bool {
+    if let Some(suffix) = domain.strip_prefix("*.") {
+        host.len() > suffix.len() + 1 && host.ends_with(&format!(".{suffix}"))
+    } else {
+        host == domain
+    }
+}
+
+pub(crate) fn checked_url(target: &str, domains: &[String]) -> Result<Url> {
     let url = Url::parse(target)?;
     ensure!(
         url.scheme() == "https"
@@ -96,7 +130,7 @@ fn checked_url(target: &str, domains: &[String]) -> Result<Url> {
     );
     ensure!(
         url.host_str()
-            .is_some_and(|host| domains.iter().any(|domain| host == domain)),
+            .is_some_and(|host| domains.iter().any(|domain| host_allowed(host, domain))),
         "upstream hostname is not declared in manifest.domains"
     );
     Ok(url)
@@ -108,9 +142,54 @@ fn fetch(
     options: &str,
     domains: &[String],
     deadline: Instant,
+    clearance: Option<&ClearanceStore>,
+    cookies: Option<&CookieJar>,
 ) -> Result<Value> {
-    let options: FetchOptions = serde_json::from_str(options)?;
+    let mut options: FetchOptions = serde_json::from_str(options)?;
     let mut url = checked_url(target, domains)?;
+    // Replay browser-solved Cloudflare credentials for this host, unless the script
+    // already set its own Cookie / User-Agent header.
+    if let Some(store) = clearance
+        && let Some((cookie, user_agent)) = store.headers_for(&url)
+    {
+        if !options
+            .headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case("cookie"))
+        {
+            options.headers.insert("Cookie".into(), cookie);
+        }
+        if !options
+            .headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case("user-agent"))
+        {
+            options.headers.insert("User-Agent".into(), user_agent);
+        }
+    }
+    // Fall back to the static cookie file for matching hosts. The configured
+    // User-Agent is replayed too because cf_clearance is bound to it.
+    if let Some(jar) = cookies
+        && let Some((cookie, user_agent)) = jar.headers_for(&url)
+    {
+        if !options
+            .headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case("cookie"))
+        {
+            options.headers.insert("Cookie".into(), cookie);
+        }
+        if let Some(user_agent) = user_agent
+            && !options
+                .headers
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("user-agent"))
+        {
+            options
+                .headers
+                .insert("User-Agent".into(), user_agent.to_string());
+        }
+    }
     #[cfg(test)]
     if let Some(response) = tests::mock_fetch(target, &options) {
         return response;
@@ -180,8 +259,11 @@ fn fetch(
             continue;
         }
         let status = response.status().as_u16();
+        // `allow_not_found` tolerates 404 (missing page) and 402 (Payment Required,
+        // which some APIs like BellesaPlus use while still returning the payload).
         ensure!(
-            response.status().is_success() || (options.allow_not_found && status == 404),
+            response.status().is_success()
+                || (options.allow_not_found && (status == 404 || status == 402)),
             "upstream returned HTTP {}",
             response.status().as_u16()
         );
@@ -238,8 +320,12 @@ fn execute(
     source: &str,
     timeout: Duration,
     invocation: Option<(&Manifest, &str, Value)>,
+    clearance: Option<Arc<ClearanceStore>>,
+    cookies: Option<Arc<CookieJar>>,
+    browser: Option<Arc<BrowserSettings>>,
 ) -> Result<Value> {
     let deadline = Instant::now() + timeout;
+    let browser_handle: Arc<Mutex<Option<BrowserState>>> = Arc::new(Mutex::new(None));
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(64 * 1024 * 1024);
     runtime.set_max_stack_size(512 * 1024);
@@ -259,6 +345,20 @@ fn execute(
         ctx.globals().set(
             "__select",
             Func::from(|html: String, selector: String| envelope(select(&html, &selector))),
+        )?;
+        ctx.globals().set(
+            "__xpath",
+            Func::from(|html: String, expression: String, variables: String| {
+                envelope((|| {
+                    let variables: BTreeMap<String, String> = if variables.trim().is_empty() {
+                        BTreeMap::new()
+                    } else {
+                        serde_json::from_str(&variables)
+                            .context("XPath variables must be a string map")?
+                    };
+                    crate::xpath::evaluate(&html, &expression, &variables)
+                })())
+            }),
         )?;
         ctx.globals().set(
             "__url",
@@ -289,11 +389,28 @@ fn execute(
             .finish::<()>()
             .catch(&ctx)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
-        for name in ["search", "details"] {
-            module
-                .get::<_, Function>(name)
+        let manifest_object: rquickjs::Object = module
+            .get("manifest")
+            .catch(&ctx)
+            .map_err(|e| anyhow::anyhow!("manifest: {e}"))?;
+        let manifest_value: Value = serde_json::from_str(
+            &ctx.json_stringify(manifest_object)
                 .catch(&ctx)
-                .map_err(|e| anyhow::anyhow!("export {name}: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("manifest: {e}"))?
+                .context("manifest must be an object")?
+                .to_string()?,
+        )
+        .context("invalid manifest")?;
+        let declared: Manifest =
+            serde_json::from_value(manifest_value.clone()).context("invalid manifest")?;
+        for (resource, operations) in declared.resolved_capabilities() {
+            for operation in operations {
+                let name = handler_export(&resource, &operation);
+                module
+                    .get::<_, Function>(name.as_str())
+                    .catch(&ctx)
+                    .map_err(|e| anyhow::anyhow!("export {name}: {e}"))?;
+            }
         }
         let namespace = module.namespace()?;
         let schema: rquickjs::Value = if namespace.contains_key("config_schema")? {
@@ -316,6 +433,8 @@ fn execute(
                 .user_agent("Mozilla/5.0 MediaProfileAPI/0.1")
                 .build()?;
             let requests = std::cell::Cell::new(0);
+            let fetch_clearance = clearance.clone();
+            let fetch_cookies = cookies.clone();
             ctx.globals().set(
                 "__fetch",
                 Func::from(move |url: String, options: String| {
@@ -323,7 +442,132 @@ fn execute(
                     envelope(if requests.get() > 128 {
                         Err(anyhow::anyhow!("script exceeded 128 upstream requests"))
                     } else {
-                        fetch(&client, &url, &options, &domains, deadline)
+                        fetch(
+                            &client,
+                            &url,
+                            &options,
+                            &domains,
+                            deadline,
+                            fetch_clearance.as_deref(),
+                            fetch_cookies.as_deref(),
+                        )
+                    })
+                }),
+            )?;
+            // Let scripts read the domain-matched cookie header explicitly. The URL
+            // must be an HTTPS:443 host the source declares, so a script cannot read
+            // cookies for sites it is not allowed to fetch.
+            let cookie_domains = manifest.domains.clone();
+            let cookie_jar = cookies.clone();
+            ctx.globals().set(
+                "__cookies",
+                Func::from(move |target: String| {
+                    envelope((|| {
+                        let url = checked_url(&target, &cookie_domains)?;
+                        Ok(json!(
+                            cookie_jar.as_ref().and_then(|jar| jar.cookies_for(&url))
+                        ))
+                    })())
+                }),
+            )?;
+            let wasm_calls = std::cell::Cell::new(0u32);
+            ctx.globals().set(
+                "__wasm",
+                Func::from(move |module: String, stdin: String, options: String| {
+                    wasm_calls.set(wasm_calls.get() + 1);
+                    envelope(if wasm_calls.get() > 32 {
+                        Err(anyhow::anyhow!("script exceeded 32 wasm invocations"))
+                    } else {
+                        crate::wasm::run(&module, &stdin, &options, deadline)
+                    })
+                }),
+            )?;
+            // Browser bridge. High-level operations and raw CDP share one budget,
+            // one lazily-connected session per execution, and the same manifest
+            // domain allowlist as `__fetch`. Validation runs before the test mock
+            // so tests can assert undeclared navigations are rejected.
+            let browser_calls = std::rc::Rc::new(std::cell::Cell::new(0u32));
+            let browser_domains = manifest.domains.clone();
+            let browser_handle_ref = browser_handle.clone();
+            let browser_settings = browser.clone();
+            let operation_domains = browser_domains.clone();
+            let operation_calls = browser_calls.clone();
+            let operation_clearance = clearance.clone();
+            ctx.globals().set(
+                "__browser",
+                Func::from(move |operation: String, args: String| {
+                    operation_calls.set(operation_calls.get() + 1);
+                    envelope(if operation_calls.get() > crate::browser::MAX_BROWSER_CALLS {
+                        Err(anyhow::anyhow!("script exceeded 64 browser operations"))
+                    } else {
+                        crate::browser::validate_operation(
+                            &operation,
+                            &args,
+                            &operation_domains,
+                        )
+                        .and_then(|()| {
+                            #[cfg(test)]
+                            if let Some(result) = tests::mock_browser(&operation, &args) {
+                                return result;
+                            }
+                            let mut state = browser_handle_ref
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner());
+                            if state.is_none() {
+                                let settings = browser_settings.as_ref().context(
+                                    "browser is not configured; set SANDBROWSER_URL/SANDBROWSER_SANDBOX or CDP_URL",
+                                )?;
+                                *state = Some(BrowserState::new(settings.clone(), deadline));
+                            }
+                            let outcome = state
+                                .as_mut()
+                                .expect("browser state was just initialized")
+                                .dispatch(&operation, &args);
+                            // Persist a solved challenge so later `fetch` calls reuse
+                            // the cached cf_clearance instead of paying for another solve.
+                            if operation == "solve"
+                                && let Ok(value) = &outcome
+                                && let Some(store) = &operation_clearance
+                            {
+                                store.remember_from_solution(value);
+                            }
+                            outcome
+                        })
+                    })
+                }),
+            )?;
+            let raw_domains = browser_domains.clone();
+            let raw_handle = browser_handle.clone();
+            let raw_settings = browser.clone();
+            let raw_calls = browser_calls.clone();
+            ctx.globals().set(
+                "__cdp",
+                Func::from(move |method: String, params: String, session: String| {
+                    raw_calls.set(raw_calls.get() + 1);
+                    envelope(if raw_calls.get() > crate::browser::MAX_BROWSER_CALLS {
+                        Err(anyhow::anyhow!("script exceeded 64 browser operations"))
+                    } else {
+                        crate::browser::validate_cdp(&method, &params, &raw_domains).and_then(
+                            |()| {
+                                #[cfg(test)]
+                                if let Some(result) = tests::mock_cdp(&method, &params, &session) {
+                                    return result;
+                                }
+                                let mut state = raw_handle
+                                    .lock()
+                                    .unwrap_or_else(|poison| poison.into_inner());
+                                if state.is_none() {
+                                    let settings = raw_settings.as_ref().context(
+                                        "browser is not configured; set SANDBROWSER_URL/SANDBROWSER_SANDBOX or CDP_URL",
+                                    )?;
+                                    *state = Some(BrowserState::new(settings.clone(), deadline));
+                                }
+                                state
+                                    .as_mut()
+                                    .expect("browser state was just initialized")
+                                    .raw(&method, &params, &session)
+                            },
+                        )
                     })
                 }),
             )?;
@@ -340,7 +584,13 @@ fn execute(
                 .catch(&ctx)
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             input.set("config", config)?;
-            let handler: Function = module.get(operation)?;
+            let (resource, action) = parse_operation(operation)?;
+            ensure!(
+                manifest.supports(&resource, &action),
+                "unsupported operation: {operation} is not declared by source {}",
+                manifest.id
+            );
+            let handler: Function = module.get(handler_export(&resource, &action).as_str())?;
             let result: MaybePromise = handler
                 .call((input,))
                 .catch(&ctx)
@@ -350,24 +600,22 @@ fn execute(
                 .catch(&ctx)
                 .map_err(|e| anyhow::anyhow!("{e}"))?
         } else {
-            let manifest: rquickjs::Object = module
-                .get("manifest")
+            let mut metadata = manifest_value;
+            metadata["config_schema"] = if schema.is_undefined() {
+                Value::Null
+            } else {
+                serde_json::from_str(
+                    &ctx.json_stringify(schema)
+                        .catch(&ctx)
+                        .map_err(|e| anyhow::anyhow!("config_schema: {e}"))?
+                        .context("config_schema must be JSON")?
+                        .to_string()?,
+                )
+                .context("config_schema must be JSON")?
+            };
+            ctx.json_parse(metadata.to_string())
                 .catch(&ctx)
-                .map_err(|e| anyhow::anyhow!("manifest: {e}"))?;
-            let metadata = rquickjs::Object::new(ctx.clone())?;
-            for property in manifest.props::<String, rquickjs::Value>() {
-                let (key, value) = property?;
-                metadata.set(key, value)?;
-            }
-            metadata.set(
-                "config_schema",
-                if schema.is_undefined() {
-                    rquickjs::Value::new_null(ctx.clone())
-                } else {
-                    schema
-                },
-            )?;
-            metadata.into_value()
+                .map_err(|e| anyhow::anyhow!("manifest: {e}"))?
         };
         ensure!(Instant::now() < deadline, "script timed out");
         let output = ctx
@@ -382,6 +630,13 @@ fn execute(
         );
         serde_json::from_str(&output).context("script result is not JSON")
     });
+    if let Some(mut state) = browser_handle
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take()
+    {
+        state.finalize();
+    }
     if Instant::now() >= deadline {
         bail!("script timed out");
     }
@@ -389,16 +644,45 @@ fn execute(
 }
 
 pub fn inspect(source: &str, timeout: Duration) -> Result<Manifest> {
-    serde_json::from_value(execute(source, timeout, None)?).context("invalid manifest")
+    let mut manifest: Manifest =
+        serde_json::from_value(execute(source, timeout, None, None, None, None)?)
+            .context("invalid manifest")?;
+    // Expose the legacy default explicitly so clients can inspect supported operations.
+    if manifest.capabilities.is_none() {
+        manifest.capabilities = Some(crate::registry::default_capabilities());
+    }
+    Ok(manifest)
 }
 
+#[cfg(test)]
 pub fn run(script: &Script, operation: &str, input: Value, timeout: Duration) -> Result<Value> {
+    run_with_context(script, operation, input, timeout, None, None, None)
+}
+
+pub fn run_with_context(
+    script: &Script,
+    operation: &str,
+    input: Value,
+    timeout: Duration,
+    clearance: Option<Arc<ClearanceStore>>,
+    cookies: Option<Arc<CookieJar>>,
+    browser: Option<Arc<BrowserSettings>>,
+) -> Result<Value> {
+    let (resource, action) = parse_operation(operation)?;
+    ensure!(
+        script.manifest.supports(&resource, &action),
+        "unsupported operation: {operation} is not declared by source {}",
+        script.manifest.id
+    );
     let output = execute(
         &script.source,
         timeout,
         Some((&script.manifest, operation, input)),
+        clearance,
+        cookies,
+        browser,
     )?;
-    crate::models::normalize(output, operation, &script.manifest)
+    crate::models::normalize_resource(&resource, &action, output, &script.manifest)
 }
 
 #[cfg(test)]

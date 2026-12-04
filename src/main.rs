@@ -1,8 +1,12 @@
 mod api;
+mod browser;
+mod clearance;
 mod config;
 mod models;
 mod registry;
 mod runner;
+mod wasm;
+mod xpath;
 
 use anyhow::{Context, Result, ensure};
 use std::{env, path::PathBuf, sync::Arc, time::Duration};
@@ -19,6 +23,9 @@ async fn main() -> Result<()> {
     let concurrency: usize = setting("MAX_CONCURRENCY")
         .unwrap_or_else(|| "8".into())
         .parse()?;
+    let source_budget: usize = setting("SEARCH_MAX_SOURCES")
+        .unwrap_or_else(|| "100".into())
+        .parse()?;
     ensure!(
         (100..=120000).contains(&timeout_ms),
         "SCRIPT_TIMEOUT_MS must be 100..120000"
@@ -27,18 +34,58 @@ async fn main() -> Result<()> {
         (1..=64).contains(&concurrency),
         "MAX_CONCURRENCY must be 1..64"
     );
+    ensure!(
+        (1..=1024).contains(&source_budget),
+        "SEARCH_MAX_SOURCES must be 1..1024"
+    );
     let config = config::script_config(
         &setting("SCRIPT_CONFIG").unwrap_or_else(|| "{}".into()),
         setting("TMDB_API_KEY").as_deref(),
     )?;
-    let directory = PathBuf::from(setting("SCRIPTS_DIR").unwrap_or_else(|| "scripts".into()));
-    let state = Arc::new(api::AppState::new(
-        directory,
+    let clearance = match (setting("SANDBROWSER_URL"), setting("SANDBROWSER_SANDBOX")) {
+        (Some(url), Some(sandbox)) if !url.trim().is_empty() && !sandbox.trim().is_empty() => {
+            Some(Arc::new(clearance::ClearanceStore::new(
+                url.trim(),
+                setting("SANDBROWSER_TOKEN").unwrap_or_default().trim(),
+                sandbox.trim(),
+            )?))
+        }
+        _ => None,
+    };
+    let cookies = match setting("COOKIE_FILE").filter(|path| !path.trim().is_empty()) {
+        Some(path) => Some(Arc::new(clearance::CookieJar::load(std::path::Path::new(
+            path.trim(),
+        ))?)),
+        None => None,
+    };
+    let sandbrowser_url = setting("SANDBROWSER_URL");
+    let sandbrowser_sandbox = setting("SANDBROWSER_SANDBOX");
+    let sandbrowser_token = setting("SANDBROWSER_TOKEN").unwrap_or_default();
+    let cdp_url = setting("CDP_URL");
+    let cdp_token = setting("CDP_TOKEN");
+    let browser = browser::BrowserSettings::settings(
+        sandbrowser_url
+            .as_deref()
+            .zip(sandbrowser_sandbox.as_deref())
+            .map(|(url, sandbox)| (url, sandbrowser_token.as_str(), sandbox)),
+        cdp_url.as_deref(),
+        cdp_token.as_deref(),
         Duration::from_millis(timeout_ms),
-        concurrency,
-        setting("ADMIN_TOKEN").filter(|s| !s.is_empty()),
-        config,
-    )?);
+    )?;
+    let directory = PathBuf::from(setting("SCRIPTS_DIR").unwrap_or_else(|| "scripts".into()));
+    let state = Arc::new(
+        api::AppState::new(
+            directory,
+            Duration::from_millis(timeout_ms),
+            concurrency,
+            setting("ADMIN_TOKEN").filter(|s| !s.is_empty()),
+            config,
+        )?
+        .with_source_budget(source_budget)
+        .with_clearance(clearance)
+        .with_cookies(cookies)
+        .with_browser(browser.map(Arc::new)),
+    );
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}"))
         .await
         .context("bind HTTP listener")?;
