@@ -5,6 +5,12 @@ import { MediaModel } from "./model.mjs";
 const reply = (data, status = 200, code = 0, msg = "") => ({ ok: status < 400, status, text: async () => JSON.stringify({ code, msg, data }) });
 const searchData = { results: [{ id: "tv:1", source: "tmdb", name: "Fixture" }], sources: [{ source: "tmdb", count: 1, error: null }] };
 
+class FakeSocket {
+  constructor(url) { this.url = url; this.closed = false; }
+  close() { this.closed = true; }
+  emit(message) { this.onmessage?.({ data: JSON.stringify(message) }); }
+}
+
 test("script metadata and errors load without changing selected sources", async () => {
   const model = new MediaModel(async url => {
     assert.equal(new URL(url, "http://localhost").pathname, "/scripts");
@@ -137,4 +143,231 @@ test("HTTP errors and non-JSON responses are visible without leaking an HTML res
   assert.match(model.state.detail.error, /HTTP 502/);
   assert.doesNotMatch(model.state.detail.error, /<html>/);
   assert.equal(model.state.detail.loading, false);
+});
+
+test("switching to performer searches its own endpoint and tags detail requests", async () => {
+  const calls = [];
+  const model = new MediaModel(async (url, options) => {
+    calls.push({ parsed: new URL(url, "http://localhost"), options });
+    return calls.at(-1).parsed.pathname === "/performer/search"
+      ? reply({ results: [{ id: "Jane", source: "actor", name: "Jane" }], sources: [] })
+      : reply({ id: "Jane", source: "actor", name: "Jane", gender: "female" });
+  });
+  model.setResource("performer");
+  assert.equal(model.state.draft.resource, "performer");
+  model.setDraft({ keyword: "Jane" });
+  await model.search();
+  assert.equal(calls[0].parsed.pathname, "/performer/search");
+  assert.equal(calls[0].parsed.searchParams.get("keyword"), "Jane");
+  assert.equal(new URLSearchParams(model.searchParams()).get("resource"), "performer");
+  await model.openDetails(model.state.search.results[0]);
+  assert.equal(calls[1].parsed.pathname, "/performer/details");
+  assert.equal(model.state.detail.resource, "performer");
+  assert.equal(model.state.detail.data.name, "Jane");
+});
+
+test("gallery lookup fetches a source URL and opens the detail", async () => {
+  let called;
+  const model = new MediaModel(async (url, options) => {
+    called = { parsed: new URL(url, "http://localhost"), options };
+    return reply({ id: "g1", source: "stashdb", title: "Gallery", performers: [] });
+  });
+  model.setResource("gallery");
+  await model.lookup({ source: "stashdb", url: "https://stashdb.example/galleries/1" });
+  assert.equal(called.parsed.pathname, "/gallery/details/url");
+  assert.equal(called.parsed.searchParams.get("source"), "stashdb");
+  assert.equal(called.parsed.searchParams.get("url"), "https://stashdb.example/galleries/1");
+  assert.equal(called.options.method, "GET");
+  assert.equal(model.state.detail.open, true);
+  assert.equal(model.state.detail.resource, "gallery");
+  assert.equal(model.state.detail.data.title, "Gallery");
+});
+
+test("image fragment lookup posts JSON fields to the fragment endpoint", async () => {
+  let called;
+  const model = new MediaModel(async (url, options) => {
+    called = { parsed: new URL(url, "http://localhost"), options };
+    return reply({ id: "i1", source: "stashdb", catalog_number: "ABC-123" });
+  });
+  model.setResource("image");
+  await model.lookup({ source: "stashdb", catalog_number: "ABC-123", filename: "abc.jpg" });
+  assert.equal(called.parsed.pathname, "/image/fragment");
+  assert.equal(called.parsed.searchParams.size, 0);
+  assert.equal(called.options.method, "POST");
+  assert.equal(called.options.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(called.options.body), { source: "stashdb", catalog_number: "ABC-123", filename: "abc.jpg" });
+  assert.equal(model.state.detail.resource, "image");
+  assert.equal(model.state.detail.data.catalog_number, "ABC-123");
+});
+
+test("lookup validates the source and HTTPS before fetching", async () => {
+  const model = new MediaModel(async () => assert.fail("invalid lookup reached fetch"));
+  model.setResource("gallery");
+  await model.lookup({ source: "", url: "https://x.example" });
+  assert.match(model.state.lookup.error, /选择一个来源/);
+  await model.lookup({ source: "stashdb", url: "http://x.example" });
+  assert.match(model.state.lookup.error, /HTTPS/);
+  await model.lookup({ source: "stashdb" });
+  assert.match(model.state.lookup.error, /链接|片段/);
+});
+
+test("default media search streams results over the socket and finalizes on done", async () => {
+  const sockets = [];
+  const model = new MediaModel(async () => assert.fail("ws mode must not fetch"), "", url => {
+    const socket = new FakeSocket(url);
+    sockets.push(socket);
+    return socket;
+  });
+  assert.equal(model.state.draft.mode, "ws");
+  model.setDraft({ keyword: " Fixture " });
+  await model.search();
+  const socket = sockets[0];
+  const parsed = new URL(socket.url, "http://localhost");
+  assert.equal(parsed.pathname, "/ws/search");
+  assert.equal(parsed.searchParams.get("keyword"), "Fixture");
+  assert.equal(parsed.searchParams.get("page"), "1");
+  socket.emit({ type: "source", source: "a", version: "1", weight: 10, elapsed_ms: 5, count: 1, results: [{ id: "a1", source: "a" }] });
+  assert.equal(model.state.search.results.length, 1);
+  assert.equal(model.state.search.sources.length, 1);
+  assert.equal(model.state.search.loading, true);
+  socket.emit({ type: "source", source: "b", version: "1", weight: 5, elapsed_ms: 6, count: 1, results: [{ id: "b1", source: "b" }] });
+  assert.deepEqual(model.state.search.results.map(row => row.id), ["a1", "b1"]);
+  socket.emit({ type: "done", page: 1, returned_results: 2, results: [{ id: "b1", source: "b" }, { id: "a1", source: "a" }], sources: [{ source: "a" }, { source: "b" }], script_errors: { broken: "invalid script" }, all_failed: false });
+  assert.equal(model.state.search.completed, true);
+  assert.equal(model.state.search.loading, false);
+  assert.deepEqual(model.state.search.results.map(row => row.id), ["b1", "a1"]);
+  assert.equal(model.state.scriptErrors.broken, "invalid script");
+  assert.equal(socket.closed, true);
+});
+
+test("ws error and all-failed done surface search errors", async () => {
+  const sockets = [];
+  const model = new MediaModel(async () => assert.fail("ws mode must not fetch"), "", url => { const socket = new FakeSocket(url); sockets.push(socket); return socket; });
+  model.setDraft({ keyword: "First" });
+  await model.search();
+  sockets[0].emit({ type: "error", msg: "upstream rejected" });
+  assert.equal(model.state.search.error, "upstream rejected");
+  assert.equal(model.state.search.loading, false);
+  model.setDraft({ keyword: "Second" });
+  await model.search();
+  sockets[1].emit({ type: "done", page: 1, returned_results: 0, results: [], sources: [], script_errors: {}, all_failed: true });
+  assert.equal(model.state.search.error, "all sources failed");
+  assert.equal(model.state.search.completed, true);
+});
+
+test("starting a new search closes the previous socket", async () => {
+  const sockets = [];
+  const model = new MediaModel(async () => assert.fail("ws mode must not fetch"), "", url => { const socket = new FakeSocket(url); sockets.push(socket); return socket; });
+  model.setDraft({ keyword: "First" });
+  await model.search();
+  model.setDraft({ keyword: "Second" });
+  await model.search();
+  assert.equal(sockets[0].closed, true);
+  assert.equal(sockets[1].closed, false);
+});
+
+test("sync mode bypasses the socket factory even when one is available", async () => {
+  let called;
+  const model = new MediaModel(
+    async url => { called = new URL(url, "http://localhost"); return reply(searchData); },
+    "?mode=sync",
+    () => assert.fail("sync mode must not open a socket"),
+  );
+  assert.equal(model.state.draft.mode, "sync");
+  model.setDraft({ keyword: "Fixture" });
+  await model.search();
+  assert.equal(called.pathname, "/search");
+  assert.equal(model.state.search.completed, true);
+  assert.equal(new URLSearchParams(model.searchParams()).get("mode"), "sync");
+});
+
+test("without a socket factory media search falls back to HTTP", async () => {
+  let called;
+  const model = new MediaModel(async url => { called = new URL(url, "http://localhost"); return reply(searchData); });
+  assert.equal(model.wsSearchSupported(), false);
+  model.setDraft({ keyword: "Fixture" });
+  await model.search();
+  assert.equal(called.pathname, "/search");
+  assert.equal(model.state.search.completed, true);
+});
+
+test("source filter narrows visible results while keeping full-list indices", async () => {
+  const model = new MediaModel(async () => reply({
+    results: [
+      { id: "a1", source: "a" },
+      { id: "b1", source: "b" },
+      { id: "a2", source: "a" },
+    ],
+    sources: [{ source: "a", count: 2, error: null }, { source: "b", count: 1, error: null }],
+  }));
+  model.setDraft({ keyword: "Fixture" });
+  await model.search();
+  assert.deepEqual(model.filteredResults().map(({ item, index }) => [item.id, index]), [["a1", 0], ["b1", 1], ["a2", 2]]);
+  model.toggleSourceFilter("a");
+  assert.deepEqual(model.state.search.sourceFilter, ["a"]);
+  assert.deepEqual(model.filteredResults().map(({ item, index }) => [item.id, index]), [["a1", 0], ["a2", 2]]);
+  model.toggleSourceFilter("b");
+  assert.deepEqual(model.state.search.sourceFilter, ["a", "b"]);
+  assert.deepEqual(model.filteredResults().map(({ item }) => item.id), ["a1", "b1", "a2"]);
+  model.clearSourceFilter();
+  assert.deepEqual(model.state.search.sourceFilter, []);
+  assert.equal(model.filteredResults().length, 3);
+});
+
+test("a new search or resource switch clears the source filter", async () => {
+  const model = new MediaModel(async () => reply({
+    results: [{ id: "a1", source: "a" }],
+    sources: [{ source: "a", count: 1, error: null }],
+  }));
+  model.setDraft({ keyword: "Fixture" });
+  await model.search();
+  model.toggleSourceFilter("a");
+  assert.deepEqual(model.state.search.sourceFilter, ["a"]);
+  await model.search();
+  assert.deepEqual(model.state.search.sourceFilter, []);
+  model.toggleSourceFilter("a");
+  model.setResource("performer");
+  assert.deepEqual(model.state.search.sourceFilter, []);
+});
+
+test("the source picker query filters names without changing selection or requests", async () => {
+  let called;
+  const model = new MediaModel(async url => { called = new URL(url, "http://localhost"); return reply(searchData); });
+  model.setSourceQuery("TM");
+  assert.equal(model.state.draft.sourceQuery, "TM");
+  model.toggleSource("tmdb");
+  assert.deepEqual(model.state.draft.sources, ["tmdb"]);
+  assert.equal(model.state.draft.sourceQuery, "TM");
+  model.setDraft({ keyword: "Fixture" });
+  await model.search();
+  assert.equal(called.searchParams.has("sourceQuery"), false);
+  assert.equal(called.searchParams.get("sources"), "tmdb");
+});
+
+test("toggling a popup source refreshes the displayed results without searching again", async () => {
+  let calls = 0;
+  const model = new MediaModel(async () => {
+    calls += 1;
+    return reply({
+      results: [{ id: "a1", source: "a" }, { id: "b1", source: "b" }],
+      sources: [{ source: "a", count: 1, error: null }, { source: "b", count: 1, error: null }],
+    });
+  });
+  model.setDraft({ keyword: "Fixture" });
+  await model.search();
+  assert.equal(calls, 1);
+  model.toggleSource("a");
+  assert.deepEqual(model.state.draft.sources, ["a"]);
+  assert.deepEqual(model.state.search.sourceFilter, ["a"]);
+  assert.deepEqual(model.filteredResults().map(({ item }) => item.id), ["a1"]);
+  assert.equal(calls, 1);
+  model.toggleSource("b");
+  assert.deepEqual(model.state.search.sourceFilter, ["a", "b"]);
+  assert.deepEqual(model.filteredResults().map(({ item }) => item.id), ["a1", "b1"]);
+  model.toggleSource("a");
+  model.toggleSource("b");
+  assert.deepEqual(model.state.draft.sources, []);
+  assert.deepEqual(model.state.search.sourceFilter, []);
+  assert.deepEqual(model.filteredResults().map(({ item }) => item.id), ["a1", "b1"]);
+  assert.equal(calls, 1);
 });

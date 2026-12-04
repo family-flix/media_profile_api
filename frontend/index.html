@@ -17,14 +17,37 @@
     <main id="main" data-n="main">
       <section class="search-section" aria-labelledby="heading" data-n="search-section">
         <h1 id="heading" data-n="heading">影视资料</h1>
-        <p class="intro" data-n="intro">搜索电影、剧集与短剧，查看简介、演职员和分集。</p>
+        <p class="intro" id="intro" data-n="intro">搜索电影、剧集与短剧，查看简介、演职员和分集。</p>
+        <div class="resource-tabs" id="resource-tabs" role="group" aria-label="资料类型" data-n="resource-tabs">
+          <button type="button" class="resource-tab" data-resource="media" aria-pressed="true" data-n="resource-tab-media">影视</button>
+          <button type="button" class="resource-tab" data-resource="performer" aria-pressed="false" data-n="resource-tab-performer">演员</button>
+          <button type="button" class="resource-tab" data-resource="gallery" aria-pressed="false" data-n="resource-tab-gallery">图库</button>
+          <button type="button" class="resource-tab" data-resource="image" aria-pressed="false" data-n="resource-tab-image">图片</button>
+        </div>
         <form id="search-form" class="search-form" data-n="search-form">
           <label for="keyword" class="sr-only" data-n="keyword-label">影视名称或关键词</label>
           <span class="search-icon" aria-hidden="true" data-n="search-icon">⌕</span>
           <input id="keyword" name="keyword" type="search" placeholder="输入影视名称，例如：三体" maxlength="160" required autocomplete="off" data-n="keyword-input">
           <button type="submit" class="primary-button" id="search-button" data-n="search-button">搜索</button>
         </form>
-        <div class="search-options" data-n="search-options">
+        <form id="lookup-form" class="lookup-form" hidden data-n="lookup-form">
+          <div class="lookup-row">
+            <label for="lookup-source" class="sr-only" data-n="lookup-source-label">来源</label>
+            <select id="lookup-source" class="lookup-source" data-n="lookup-source"></select>
+            <label for="lookup-url" class="sr-only" data-n="lookup-url-label">来源链接</label>
+            <input id="lookup-url" type="url" inputmode="url" placeholder="粘贴来源链接（https://…）" autocomplete="off" data-n="lookup-url-input">
+            <button type="submit" class="primary-button" id="lookup-button" data-n="lookup-button">查询</button>
+          </div>
+          <div class="lookup-fragment" data-n="lookup-fragment">
+            <input id="lookup-title" type="text" maxlength="4096" placeholder="标题（可选）" data-n="lookup-title-input">
+            <input id="lookup-code" type="text" maxlength="128" placeholder="编号（可选）" data-n="lookup-code-input">
+            <input id="lookup-filename" type="text" maxlength="4096" placeholder="文件名（可选）" data-n="lookup-filename-input">
+            <input id="lookup-fingerprint" type="text" maxlength="4096" placeholder="指纹（可选）" data-n="lookup-fingerprint-input">
+          </div>
+          <div id="lookup-error" role="alert" data-n="lookup-error"></div>
+          <p class="lookup-hint" data-n="lookup-hint">填写链接可执行 URL 详情；或填写任一标题/编号/文件名/指纹执行片段匹配。</p>
+        </form>
+        <div class="search-options" id="search-options" data-n="search-options">
           <details class="source-picker" id="source-picker" data-n="source-picker">
             <summary id="source-summary" data-n="source-summary">全部普通来源</summary>
             <div class="source-panel" data-n="source-panel">
@@ -32,10 +55,17 @@
                 <span data-n="source-help">勾选以限定来源，留空使用默认范围</span>
                 <button type="button" class="text-button" id="clear-sources" data-n="clear-sources">恢复默认</button>
               </div>
+              <label for="source-query" class="sr-only" data-n="source-query-label">筛选来源</label>
+              <input id="source-query" type="search" class="source-query" placeholder="按名称筛选来源" autocomplete="off" data-n="source-query-input">
+              <p id="source-empty" class="source-empty muted" hidden data-n="source-empty">没有匹配的来源</p>
               <div id="source-options" class="source-options" data-n="source-options"></div>
             </div>
           </details>
           <label class="adult-option" data-n="adult-option"><input type="checkbox" id="include-adult" data-n="adult-checkbox">包含成人来源</label>
+          <div class="mode-toggle" id="mode-toggle" role="group" aria-label="搜索方式" data-n="mode-toggle">
+            <button type="button" class="mode-button" data-mode="ws" aria-pressed="true" data-n="mode-ws">实时推送</button>
+            <button type="button" class="mode-button" data-mode="sync" aria-pressed="false" data-n="mode-sync">同步</button>
+          </div>
         </div>
         <div id="scripts-error" role="alert" data-n="scripts-error"></div>
       </section>
@@ -50,6 +80,7 @@
         </div>
         <div id="search-error" role="alert" data-n="search-error"></div>
         <div id="source-status" data-n="source-status"></div>
+        <div id="source-filter" class="source-filter" role="group" aria-label="按来源筛选" hidden data-n="source-filter"></div>
         <div id="results" class="results-strip" aria-busy="false" data-n="results"></div>
         <p id="ordering-note" class="ordering-note" hidden data-n="ordering-note"></p>
       </section>

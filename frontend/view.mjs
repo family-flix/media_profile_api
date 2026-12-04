@@ -35,9 +35,13 @@ function link(url, name, text, className = "") {
     : node("span", name, text, { class: className });
 }
 
+const RESOURCE_LABELS = { media: "影视", performer: "演员", gallery: "图库", image: "图片" };
+const SEARCHABLE = ["media", "performer"];
+const resourceLabel = resource => RESOURCE_LABELS[resource] || "资料";
 const title = item => item.name || item.title || "未命名作品";
-const date = item => item.first_air_date || item.release_date || (item.year ? String(item.year) : "");
-const typeName = type => ({ movie: "电影", tv: "剧集", video: "视频" })[type] || "影视";
+const date = item => item.first_air_date || item.release_date || item.birth_date || item.date || (item.year ? String(item.year) : "");
+const posterOf = item => item.poster_path || item.image || null;
+const typeName = type => ({ movie: "电影", tv: "剧集", video: "视频", music: "音乐", book: "书籍" })[type] || "影视";
 const errorText = error => String(error).split("\n")[0].replace(/^Error:\s*/, "");
 
 export class MediaView {
@@ -60,16 +64,43 @@ export class MediaView {
     });
     refs.keyword.addEventListener("input", () => this.model.setDraft({ keyword: refs.keyword.value }));
     refs["include-adult"].addEventListener("change", () => this.model.setDraft({ includeAdult: refs["include-adult"].checked }));
+    refs["mode-toggle"].addEventListener("click", event => {
+      const button = event.target.closest("[data-mode]");
+      if (button && !button.disabled) this.model.setMode(button.dataset.mode);
+    });
     refs["source-options"].addEventListener("change", event => {
       const id = event.target.getAttribute("data-source");
       if (id) this.model.toggleSource(id);
     });
-    refs["clear-sources"].addEventListener("click", () => this.model.setDraft({ sources: [], includeAdult: false }));
+    refs["source-query"].addEventListener("input", () => this.model.setSourceQuery(refs["source-query"].value));
+    refs["clear-sources"].addEventListener("click", () => this.model.clearSources());
+    refs["resource-tabs"].addEventListener("click", event => {
+      const button = event.target.closest("[data-resource]");
+      if (button) this.model.setResource(button.dataset.resource);
+    });
+    refs["lookup-form"].addEventListener("submit", event => {
+      event.preventDefault();
+      this.model.lookup({
+        source: refs["lookup-source"].value,
+        url: refs["lookup-url"].value,
+        title: refs["lookup-title"].value,
+        catalog_number: refs["lookup-code"].value,
+        filename: refs["lookup-filename"].value,
+        fingerprint: refs["lookup-fingerprint"].value,
+      });
+    });
     refs["previous-page"].addEventListener("click", () => this.model.pageBy(-1));
     refs["next-page"].addEventListener("click", () => this.model.pageBy(1));
     refs.results.addEventListener("click", event => {
       const card = event.target.closest("[data-index]");
       if (card) this.model.openDetails(this.model.state.search.results[Number(card.dataset.index)]);
+    });
+    refs["source-filter"].addEventListener("click", event => {
+      const chip = event.target.closest("[data-filter-source]");
+      if (!chip) return;
+      const id = chip.dataset.filterSource;
+      if (id) this.model.toggleSourceFilter(id);
+      else this.model.clearSourceFilter();
     });
     document.addEventListener("keydown", event => {
       if (event.key === "Escape") refs["source-picker"].open = false;
@@ -77,11 +108,55 @@ export class MediaView {
   }
 
   render(state, part) {
-    if (["all", "scripts"].includes(part)) this.renderScripts(state);
-    if (["all", "scripts", "form"].includes(part)) this.renderForm(state);
-    if (["all", "search"].includes(part)) this.renderSearch(state);
-    if (["all", "detail"].includes(part)) { this.renderDetail(state); this.renderSelection(state); }
+    if (["all", "scripts", "resource"].includes(part)) this.renderScripts(state);
+    if (["all", "scripts", "form", "resource"].includes(part)) this.renderForm(state);
+    if (["all", "scripts", "resource"].includes(part)) this.renderResource(state);
+    if (["all", "search", "resource"].includes(part)) this.renderSearch(state);
+    if (["all", "lookup", "resource"].includes(part)) this.renderLookup(state);
+    if (["all", "detail", "resource"].includes(part)) { this.renderDetail(state); this.renderSelection(state); }
     if (part === "episodes") this.renderEpisodes(state);
+  }
+
+  renderResource(state) {
+    const resource = state.draft.resource;
+    const searchable = SEARCHABLE.includes(resource);
+    for (const button of this.refs["resource-tabs"].querySelectorAll("[data-resource]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.resource === resource));
+    }
+    this.refs["search-form"].hidden = !searchable;
+    this.refs["lookup-form"].hidden = searchable;
+    this.refs["search-options"].hidden = !searchable;
+    this.refs.heading.textContent = `${resourceLabel(resource)}资料`;
+    this.refs.intro.textContent = searchable
+      ? resource === "performer"
+        ? "搜索演员，查看资料与关联链接。"
+        : "搜索电影、剧集与短剧，查看简介、演职员和分集。"
+      : `按来源链接或片段信息查询${resourceLabel(resource)}资料。`;
+    if (resource === "performer") this.refs.keyword.placeholder = "输入演员名称，例如：Jane Doe";
+    else this.refs.keyword.placeholder = "输入影视名称，例如：三体";
+    this.refs.detail.setAttribute("aria-label", `${resourceLabel(resource)}详情`);
+    this.renderLookupSources(state);
+  }
+
+  renderLookupSources(state) {
+    const resource = state.draft.resource;
+    const select = this.refs["lookup-source"];
+    const capable = state.scripts.filter(script => {
+      const operations = script.capabilities?.[resource];
+      return Array.isArray(operations) && (operations.includes("url") || operations.includes("fragment"));
+    });
+    const previous = select.value;
+    select.replaceChildren(...capable.map(script => node("option", "lookup-source-option", script.name, { value: script.id })));
+    if (!capable.length) select.append(node("option", "lookup-source-empty", "没有支持该类型的来源", { value: "", disabled: "disabled" }));
+    else if (capable.some(script => script.id === previous)) select.value = previous;
+  }
+
+  renderLookup(state) {
+    const lookup = state.lookup;
+    this.refs["lookup-button"].disabled = lookup.loading;
+    this.refs["lookup-button"].textContent = lookup.loading ? "查询中…" : "查询";
+    this.refs["lookup-error"].replaceChildren();
+    if (lookup.error) this.refs["lookup-error"].append(node("p", "lookup-error-message", lookup.error, { class: "message" }));
   }
 
   renderScripts(state) {
@@ -108,29 +183,79 @@ export class MediaView {
   renderForm(state) {
     const draft = state.draft;
     if (this.refs.keyword.value !== draft.keyword) this.refs.keyword.value = draft.keyword;
+    if (this.refs["source-query"].value !== draft.sourceQuery) this.refs["source-query"].value = draft.sourceQuery;
     this.refs["include-adult"].checked = draft.includeAdult;
     this.refs["source-summary"].textContent = draft.sources.length ? `已选 ${draft.sources.length} 个来源` : draft.includeAdult ? "全部来源" : "全部普通来源";
-    for (const input of this.refs["source-options"].querySelectorAll("input")) input.checked = draft.sources.includes(input.value);
+    const query = draft.sourceQuery.trim().toLowerCase();
+    let visible = 0;
+    for (const option of this.refs["source-options"].querySelectorAll(".source-option")) {
+      const input = option.querySelector("input");
+      input.checked = draft.sources.includes(input.value);
+      const name = option.querySelector(".source-name")?.textContent || "";
+      const match = !query || `${name} ${input.value}`.toLowerCase().includes(query);
+      option.hidden = !match;
+      if (match) visible += 1;
+    }
+    this.refs["source-empty"].hidden = !query || visible > 0;
+    const wsSupported = this.model.wsSearchSupported();
+    const effective = !wsSupported && draft.mode !== "sync" ? "sync" : draft.mode;
+    for (const button of this.refs["mode-toggle"].querySelectorAll("[data-mode]")) {
+      button.disabled = button.dataset.mode === "ws" && !wsSupported;
+      button.setAttribute("aria-pressed", String(button.dataset.mode === effective));
+    }
   }
 
   renderSearch(state) {
     const search = state.search;
     const refs = this.refs;
+    const resource = state.draft.resource;
+    if (!SEARCHABLE.includes(resource)) {
+      refs.results.setAttribute("aria-busy", "false");
+      refs["search-error"].replaceChildren();
+      refs["source-status"].replaceChildren();
+      refs["source-filter"].replaceChildren();
+      refs["source-filter"].hidden = true;
+      refs["results-caption"].textContent = `按来源链接或片段信息查询${resourceLabel(resource)}资料。`;
+      refs.pagination.hidden = true;
+      refs["ordering-note"].hidden = true;
+      refs.results.replaceChildren();
+      const empty = node("div", "search-empty", null, { class: "empty-state" });
+      empty.append(
+        node("strong", "search-empty-title", `${resourceLabel(resource)}没有关键词搜索`),
+        node("p", "search-empty-help", "请在上方选择一个来源，粘贴链接或填写片段信息后查询。"),
+      );
+      refs.results.append(empty);
+      this.renderSelection(state);
+      return;
+    }
     refs.results.setAttribute("aria-busy", String(search.loading));
     refs["search-button"].textContent = search.loading ? "搜索中…" : "搜索";
-    refs["results-caption"].textContent = search.loading ? "正在并发搜索，等待来源返回…" : search.completed ? `“${state.query.keyword}”的本页结果，共 ${search.results.length} 项` : "输入名称，开始查找影视资料。";
+    const filtered = this.model.filteredResults();
+    const filterActive = search.completed && search.sourceFilter.length > 0;
+    refs["results-caption"].textContent = search.loading
+      ? search.results.length ? `正在实时接收来源结果，已收到 ${search.results.length} 项…` : "正在并发搜索，等待来源返回…"
+      : search.completed
+        ? `“${state.query.keyword}”的本页结果，共 ${search.results.length} 项${filterActive ? `，已筛选显示 ${filtered.length} 项` : ""}`
+        : "输入名称，开始查找影视资料。";
     refs["search-error"].replaceChildren();
     if (search.error) refs["search-error"].append(node("p", "search-error-message", search.error === "all sources failed" ? "所有来源搜索失败，请查看下方来源状态后重试。" : search.error, { class: "message" }));
     this.renderSourceStatus(state);
+    this.renderSourceFilter(state);
     refs.results.replaceChildren();
-    if (search.loading) {
+    if (search.loading && !search.results.length) {
       for (let i = 0; i < 8; i++) {
         const skeleton = node("div", "result-skeleton", null, { class: "media-card skeleton", "aria-hidden": "true" });
         skeleton.append(node("span", "skeleton-poster", null, { class: "poster-wrap" }), node("span", "skeleton-title", null, { class: "skeleton-line" }));
         refs.results.append(skeleton);
       }
+    } else if (filtered.length) {
+      refs.results.append(...filtered.map(({ item, index }) => this.resultCard(item, index)));
     } else if (search.results.length) {
-      refs.results.append(...search.results.map((item, index) => this.resultCard(item, index)));
+      const empty = node("div", "search-empty", null, { class: "empty-state" });
+      const reset = node("button", "clear-source-filter", "显示全部来源", { type: "button", class: "text-button" });
+      reset.addEventListener("click", () => this.model.clearSourceFilter());
+      empty.append(node("strong", "search-empty-title", "当前来源筛选下本页没有结果"), node("p", "search-empty-help", "本页结果都来自其他来源，可切换来源或显示全部。"), reset);
+      refs.results.append(empty);
     } else {
       const empty = node("div", "search-empty", null, { class: "empty-state" });
       empty.append(node("strong", "search-empty-title", search.completed ? "本页没有匹配的作品" : search.error ? "暂时未能取得搜索结果" : "从一部作品开始"), node("p", "search-empty-help", search.completed ? "换一个关键词、调整来源，或返回上一页试试。" : "输入影视名称，或从来源菜单选择要搜索的网站。"));
@@ -161,13 +286,45 @@ export class MediaView {
     target.append(disclosure);
   }
 
+  renderSourceFilter(state) {
+    const target = this.refs["source-filter"];
+    const search = state.search;
+    target.replaceChildren();
+    if (!SEARCHABLE.includes(state.draft.resource) || !search.results.length) {
+      target.hidden = true;
+      return;
+    }
+    target.hidden = false;
+    const selected = new Set(search.sourceFilter);
+    const counts = new Map();
+    for (const item of search.results) counts.set(item.source, (counts.get(item.source) || 0) + 1);
+    const order = [];
+    for (const source of search.sources) {
+      if (counts.has(source.source) && !order.includes(source.source)) order.push(source.source);
+    }
+    for (const item of search.results) {
+      if (!order.includes(item.source)) order.push(item.source);
+    }
+    for (const id of search.sourceFilter) {
+      if (!order.includes(id)) order.push(id);
+    }
+    const chip = (id, name, count, pressed) => {
+      const button = node("button", "source-filter-chip", null, { type: "button", class: "source-filter-chip", "data-filter-source": id, "aria-pressed": String(pressed) });
+      button.append(node("span", "source-filter-name", name), node("span", "source-filter-count", String(count), { class: "source-filter-count" }));
+      return button;
+    };
+    target.append(chip("", "全部", search.results.length, !search.sourceFilter.length));
+    for (const id of order) target.append(chip(id, this.sourceName(id), counts.get(id) || 0, selected.has(id)));
+  }
+
   resultCard(item, index) {
     const name = title(item);
+    const kind = item.media_type ? typeName(item.media_type) : resourceLabel(this.model.state.draft.resource);
     const card = node("button", "result-card", null, { type: "button", class: "media-card", "data-index": index, "aria-label": `查看《${name}》详情，${this.sourceName(item.source)}`, "aria-pressed": "false" });
     const poster = node("span", "result-poster", null, { class: "poster-wrap" });
-    poster.append(image(item.poster_path, "result-poster-image"));
+    poster.append(image(posterOf(item), "result-poster-image"));
     if (item.vote_average != null) poster.append(node("span", "result-score", Number(item.vote_average).toFixed(1), { class: "score" }));
-    card.append(poster, node("span", "result-title", name, { class: "card-title", title: name }), node("span", "result-metadata", [date(item)?.slice(0, 4), typeName(item.media_type), item.adult ? "成人" : ""].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "result-source", this.sourceName(item.source), { class: "card-source" }));
+    card.append(poster, node("span", "result-title", name, { class: "card-title", title: name }), node("span", "result-metadata", [date(item)?.slice(0, 4), kind, item.adult ? "成人" : ""].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "result-source", this.sourceName(item.source), { class: "card-source" }));
     return card;
   }
 
@@ -190,6 +347,8 @@ export class MediaView {
       target.append(empty);
       return;
     }
+    const resource = detail.resource || state.draft.resource;
+    if (resource !== "media") return this.renderResourceDetail(state, resource);
     const item = detail.data || detail.item;
     const layout = node("div", "detail-layout", null, { class: "detail-layout" });
     const poster = node("div", "detail-poster", null, { class: "detail-poster poster-wrap" });
@@ -268,6 +427,78 @@ export class MediaView {
     if (detail.loading && matchMedia("(max-width: 700px)").matches) target.scrollIntoView({ block: "start" });
   }
 
+  renderResourceDetail(state, resource) {
+    const detail = state.detail;
+    const target = this.refs.detail;
+    const item = detail.data || detail.item || {};
+    const layout = node("div", "detail-layout", null, { class: "detail-layout" });
+    const poster = node("div", "detail-poster", null, { class: "detail-poster poster-wrap" });
+    poster.append(image(posterOf(item), "detail-poster-image", resource === "performer" ? [...title(item)][0] : "▤"));
+    const content = node("div", "detail-content", null, { class: "detail-content" });
+    const titleBlock = node("div", "detail-title-block", null, { class: "detail-title-block" });
+    const heading = node("div", "detail-heading", null, { class: "detail-heading" });
+    const close = node("button", "close-detail", "×", { type: "button", class: "icon-button", "aria-label": "关闭详情" });
+    close.addEventListener("click", () => this.model.closeDetails());
+    heading.append(node("h2", "detail-title", title(item)), close);
+    titleBlock.append(heading);
+    if (resource === "performer" && item.disambiguation) titleBlock.append(node("p", "detail-disambiguation", item.disambiguation, { class: "detail-original" }));
+    const metadata = node("div", "detail-metadata", null, { class: "detail-meta" });
+    const tags = [this.sourceName(item.source), resourceLabel(resource), item.adult ? "成人内容" : "", item.catalog_number ? `编号 ${item.catalog_number}` : ""];
+    if (resource === "performer") {
+      tags.push(item.gender, date(item), item.death_date ? `卒于 ${item.death_date}` : "", item.country, item.ethnicity, item.eye_color, item.hair_color, item.height != null ? `${item.height} cm` : "", item.weight != null ? `${item.weight} kg` : "", item.measurements, item.tattoos ? `纹身：${item.tattoos}` : "", item.piercings ? `穿孔：${item.piercings}` : "");
+    } else {
+      tags.push(item.studio, date(item));
+    }
+    for (const tag of tags.filter(Boolean)) metadata.append(node("span", "detail-metadata-item", tag));
+    if (item.rating != null) metadata.append(node("span", "detail-rating", `评分 ${Number(item.rating).toFixed(1)}`, { class: "detail-rating" }));
+    titleBlock.append(metadata);
+    content.append(titleBlock);
+    const body = node("div", "detail-body", null, { class: "detail-body" });
+    if (detail.loading) {
+      const loading = node("p", "detail-loading", "正在获取完整详情…", { class: "detail-loading", role: "status" });
+      loading.prepend(node("span", "detail-loading-spinner", null, { class: "loading-dot", "aria-hidden": "true" }));
+      body.append(loading);
+    } else if (detail.error) {
+      body.append(node("p", "detail-error", errorText(detail.error), { class: "message", role: "alert" }));
+    }
+    body.append(node("p", "detail-overview", item.overview || (detail.loading ? "" : "该来源暂未提供简介。"), { class: "detail-overview" }));
+    if (resource === "performer") {
+      if (item.aliases?.length) body.append(node("p", "detail-aliases", `别名：${item.aliases.join(" / ")}`, { class: "muted" }));
+      if (item.urls?.length) {
+        const linkList = node("div", "detail-links", null, { class: "detail-links" });
+        for (const url of item.urls) linkList.append(link(url, "detail-external-link", url, "detail-external-link"));
+        body.append(linkList);
+      }
+    } else {
+      if (item.tags?.length) {
+        const tagList = node("div", "detail-tags", null, { class: "detail-tags" });
+        for (const tag of item.tags) tagList.append(node("span", "detail-tag", tag, { class: "tag" }));
+        body.append(tagList);
+      }
+      const performers = item.performers || [];
+      if (performers.length) {
+        body.append(node("h3", "cast-heading", "演员", { class: "detail-subheading" }));
+        const strip = node("div", "cast-strip", null, { class: "cast-strip" });
+        for (const person of performers) {
+          const figure = node("div", "cast-person", null, { class: "cast-person" });
+          const avatar = node("div", "cast-avatar", null, { class: "cast-avatar" });
+          avatar.append(image(person.image, "cast-portrait", [...(person.name || "?")][0]));
+          figure.append(avatar, node("p", "cast-name", person.name || "未命名演员", { class: "cast-name" }));
+          strip.append(figure);
+        }
+        body.append(strip);
+      }
+      const actions = node("div", "detail-links", null, { class: "detail-links" });
+      actions.append(link(item.homepage, "detail-homepage", "在来源网站查看"));
+      body.append(actions);
+    }
+    if (item.warnings?.length) body.append(node("p", "detail-warnings", item.warnings.join("\n"), { class: "message" }));
+    content.append(body);
+    layout.append(poster, content);
+    target.append(layout);
+    if (detail.loading && matchMedia("(max-width: 700px)").matches) target.scrollIntoView({ block: "start" });
+  }
+
   renderEpisodes(state) {
     const target = document.getElementById("episodes");
     if (!target) return;
@@ -288,7 +519,7 @@ export class MediaView {
   }
 }
 
-const model = new MediaModel(globalThis.fetch.bind(globalThis), location.search);
+const model = new MediaModel(globalThis.fetch.bind(globalThis), location.search, url => new WebSocket(url));
 new MediaView(model);
 await model.loadScripts();
 if (model.state.draft.keyword) model.search(model.initialPage);
