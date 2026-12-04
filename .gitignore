@@ -33,6 +33,9 @@ yarn-error.log*
 # local env files
 .env*.local
 
+# local secrets (cookie exports, browser clearance jars)
+/.local
+
 # vercel
 .vercel
 

@@ -6,7 +6,7 @@
     "dev": "cargo run",
     "start": "cargo run --release",
     "build": "cargo build --release",
-    "test": "cargo test && node --test frontend/model.test.mjs",
-    "test:frontend": "node --test frontend/model.test.mjs"
+    "test": "cargo test && node --test frontend/model.test.mjs src/runtime/core.test.mjs",
+    "test:frontend": "node --test frontend/model.test.mjs src/runtime/core.test.mjs"
   }
 }
