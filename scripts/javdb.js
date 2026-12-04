@@ -4,7 +4,10 @@
 // Modified 2026-12-02: independent QuickJS/CSS search and details with TMDB-style output.
 import { http, query, select, field, attribute, absolute, clean, item, date, check_page, cookie_config_schema } from "@media/core";
 
-export const manifest = { id: "javdb", name: "JavDB", version: "1.0.0", category: "adult", domains: ["javdb.com"] };
+export const manifest = {
+  id: "javdb", name: "JavDB", version: "1.1.0", category: "adult", domains: ["javdb.com"],
+  capabilities: { media: ["search", "details", "url"] },
+};
 export const config_schema = {
   ...cookie_config_schema, properties: {
     ...cookie_config_schema.properties,
@@ -95,4 +98,9 @@ export async function details(ctx) {
       crew: directors.map(name => ({ id: null, name, job: "Director", department: "Directing", profile_path: null })),
     },
   });
+}
+
+// URL details share the same parser; the detail page is identified by a supported URL.
+export async function url(ctx) {
+  return details({ ...ctx, id: ctx.url });
 }
