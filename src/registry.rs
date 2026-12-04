@@ -2,7 +2,7 @@ use crate::runner;
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Write},
     path::PathBuf,
@@ -11,6 +11,25 @@ use std::{
 };
 
 pub const MAX_SCRIPT_BYTES: usize = 512 * 1024;
+
+/// Declared operations per resource type. Each operation maps to a module export.
+pub type Capabilities = BTreeMap<String, Vec<String>>;
+
+pub fn allowed_operations(resource: &str) -> Option<&'static [&'static str]> {
+    match resource {
+        "media" | "performer" => Some(&["search", "details", "url", "fragment"]),
+        "gallery" | "image" => Some(&["details", "url", "fragment"]),
+        _ => None,
+    }
+}
+
+/// Sources that predate capability declarations keep the original media contract.
+pub fn default_capabilities() -> Capabilities {
+    BTreeMap::from([(
+        "media".to_string(),
+        vec!["search".to_string(), "details".to_string()],
+    )])
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Manifest {
@@ -21,8 +40,13 @@ pub struct Manifest {
     pub domains: Vec<String>,
     #[serde(default = "default_weight")]
     pub weight: i32,
+    /// New batch-imported sources start outside the aggregate search.
+    #[serde(default = "default_enabled")]
+    pub default_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_schema: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Capabilities>,
 }
 
 #[derive(Clone)]
@@ -33,6 +57,10 @@ pub struct Script {
 
 fn default_weight() -> i32 {
     50
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 #[derive(Default, Serialize)]
@@ -59,6 +87,18 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 impl Manifest {
+    pub fn resolved_capabilities(&self) -> Capabilities {
+        self.capabilities
+            .clone()
+            .unwrap_or_else(default_capabilities)
+    }
+
+    pub fn supports(&self, resource: &str, operation: &str) -> bool {
+        self.resolved_capabilities()
+            .get(resource)
+            .is_some_and(|operations| operations.iter().any(|value| value == operation))
+    }
+
     pub fn validate(&self, id: &str) -> Result<()> {
         ensure!(
             valid_id(id) && self.id == id,
@@ -76,20 +116,51 @@ impl Manifest {
             ["video", "adult", "short-drama"].contains(&self.category.as_str()),
             "invalid manifest.category"
         );
+        if let Some(capabilities) = &self.capabilities {
+            ensure!(
+                !capabilities.is_empty(),
+                "manifest.capabilities must not be empty"
+            );
+            for (resource, operations) in capabilities {
+                let allowed = allowed_operations(resource).ok_or_else(|| {
+                    anyhow::anyhow!("invalid capability resource type: {resource}")
+                })?;
+                ensure!(
+                    !operations.is_empty(),
+                    "capabilities.{resource} must not be empty"
+                );
+                let mut seen = BTreeSet::new();
+                for operation in operations {
+                    ensure!(
+                        allowed.contains(&operation.as_str()),
+                        "unsupported capability: {resource}.{operation}"
+                    );
+                    ensure!(
+                        seen.insert(operation),
+                        "duplicate capability: {resource}.{operation}"
+                    );
+                }
+            }
+        }
         ensure!(
-            !self.domains.is_empty() && self.domains.len() <= 32,
-            "manifest.domains must contain 1..32 exact hostnames"
+            !self.domains.is_empty() && self.domains.len() <= 256,
+            "manifest.domains must contain 1..256 hostnames"
         );
         for domain in &self.domains {
+            // A leading "*." wildcard matches any single-or-multi-label prefix of
+            // the suffix (e.g. "*.algolia.net" matches "abc-dsn.algolia.net").
+            let suffix = domain.strip_prefix("*.").unwrap_or(domain);
             ensure!(
                 domain.len() <= 253
-                    && domain.contains('.')
-                    && !domain.ends_with('.')
-                    && domain.bytes().all(|c| c.is_ascii_lowercase()
+                    && suffix.len() <= 253
+                    && suffix.contains('.')
+                    && !suffix.ends_with('.')
+                    && !suffix.starts_with('.')
+                    && suffix.bytes().all(|c| c.is_ascii_lowercase()
                         || c.is_ascii_digit()
                         || c == b'.'
                         || c == b'-')
-                    && domain.parse::<std::net::IpAddr>().is_err(),
+                    && suffix.parse::<std::net::IpAddr>().is_err(),
                 "invalid allowed domain: {domain}"
             );
         }

@@ -1,5 +1,5 @@
 use crate::registry::Manifest;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +52,10 @@ pub enum MediaSummary {
     Movie(MovieSummary),
     Tv(TvSummary),
     Video(MovieSummary),
+    /// Music releases (albums) reuse the movie shape: title, release date, rating.
+    Music(MovieSummary),
+    /// Books reuse the movie shape: title, publication date, rating.
+    Book(MovieSummary),
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -162,6 +166,119 @@ pub enum MediaDetails {
     Movie(MovieDetails),
     Tv(TvDetails),
     Video(MovieDetails),
+    Music(MovieDetails),
+    Book(MovieDetails),
+}
+
+/// A performer (actor) record. Stash calls these performers; the media model
+/// keeps them separate from cast entries because a performer can be searched,
+/// linked and updated on its own.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct PerformerSummary {
+    pub id: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub adult: bool,
+    pub name: String,
+    pub disambiguation: Option<String>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub urls: Vec<String>,
+    pub image: Option<String>,
+    pub gender: Option<String>,
+    pub birth_date: Option<String>,
+    pub death_date: Option<String>,
+    pub ethnicity: Option<String>,
+    pub country: Option<String>,
+    pub eye_color: Option<String>,
+    pub hair_color: Option<String>,
+    pub height: Option<u32>,
+    pub weight: Option<u32>,
+    pub measurements: Option<String>,
+    pub tattoos: Option<String>,
+    pub piercings: Option<String>,
+    pub overview: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct PerformerDetails {
+    #[serde(flatten)]
+    pub summary: PerformerSummary,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+/// A link to a performer from a gallery or image. `id` is present only when the
+/// source can address the performer directly; otherwise the name is kept so the
+/// relationship is not silently dropped.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct PerformerLink {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub image: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct GallerySummary {
+    pub id: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub adult: bool,
+    pub title: Option<String>,
+    pub homepage: Option<String>,
+    pub overview: Option<String>,
+    pub image: Option<String>,
+    pub date: Option<String>,
+    pub rating: Option<f64>,
+    pub studio: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub performer_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct GalleryDetails {
+    #[serde(flatten)]
+    pub summary: GallerySummary,
+    #[serde(default)]
+    pub performers: Vec<PerformerLink>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ImageSummary {
+    pub id: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub adult: bool,
+    pub title: Option<String>,
+    pub catalog_number: Option<String>,
+    pub homepage: Option<String>,
+    pub overview: Option<String>,
+    pub image: Option<String>,
+    pub date: Option<String>,
+    pub rating: Option<f64>,
+    pub studio: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub performer_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ImageDetails {
+    #[serde(flatten)]
+    pub summary: ImageSummary,
+    #[serde(default)]
+    pub performers: Vec<PerformerLink>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 fn text(value: &str, label: &str) -> Result<()> {
@@ -328,7 +445,9 @@ impl DetailFields {
 impl MediaSummary {
     fn validate(&mut self, manifest: &Manifest) -> Result<()> {
         match self {
-            Self::Movie(value) | Self::Video(value) => value.validate(manifest),
+            Self::Movie(value) | Self::Video(value) | Self::Music(value) | Self::Book(value) => {
+                value.validate(manifest)
+            }
             Self::Tv(value) => value.validate(manifest),
         }
     }
@@ -337,7 +456,7 @@ impl MediaSummary {
 impl MediaDetails {
     fn validate(&mut self, manifest: &Manifest) -> Result<()> {
         match self {
-            Self::Movie(value) | Self::Video(value) => {
+            Self::Movie(value) | Self::Video(value) | Self::Music(value) | Self::Book(value) => {
                 value.summary.validate(manifest)?;
                 value.details.validate()
             }
@@ -404,6 +523,231 @@ impl MediaDetails {
                 Ok(())
             }
         }
+    }
+}
+
+const GENDERS: &[&str] = &[
+    "male",
+    "female",
+    "transgender_male",
+    "transgender_female",
+    "intersex",
+    "non_binary",
+    "unknown",
+];
+
+fn bounded_text(value: &str, label: &str, max_len: usize) -> Result<()> {
+    text(value, label)?;
+    ensure!(value.len() <= max_len, "invalid {label}");
+    Ok(())
+}
+
+fn optional_text(value: &Option<String>, label: &str, max_len: usize) -> Result<()> {
+    if let Some(value) = value {
+        bounded_text(value, label, max_len)?;
+    }
+    Ok(())
+}
+
+fn text_list(values: &[String], label: &str, max_len: usize, limit: usize) -> Result<()> {
+    ensure!(values.len() <= limit, "too many {label}");
+    for value in values {
+        bounded_text(value, label, max_len)?;
+    }
+    Ok(())
+}
+
+fn url_list(values: &[String], label: &str, limit: usize) -> Result<()> {
+    ensure!(values.len() <= limit, "too many {label}");
+    for value in values {
+        url(value)?;
+    }
+    Ok(())
+}
+
+fn warnings(values: &[String]) -> Result<()> {
+    ensure!(values.len() <= 100, "too many warnings");
+    Ok(())
+}
+
+impl PerformerSummary {
+    fn validate(&mut self, manifest: &Manifest) -> Result<()> {
+        self.source = manifest.id.clone();
+        self.adult = manifest.category == "adult" || self.adult;
+        text(&self.id, "id")?;
+        text(&self.name, "name")?;
+        optional_text(&self.disambiguation, "disambiguation", 512)?;
+        text_list(&self.aliases, "alias", 512, 64)?;
+        url_list(&self.urls, "performer url", 32)?;
+        image(&self.image)?;
+        if let Some(gender) = &self.gender {
+            let normalized = gender.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+            ensure!(
+                GENDERS.contains(&normalized.as_str()),
+                "invalid performer gender"
+            );
+            self.gender = Some(normalized);
+        }
+        date(&self.birth_date)?;
+        date(&self.death_date)?;
+        optional_text(&self.ethnicity, "ethnicity", 128)?;
+        optional_text(&self.country, "country", 128)?;
+        optional_text(&self.eye_color, "eye_color", 64)?;
+        optional_text(&self.hair_color, "hair_color", 64)?;
+        optional_text(&self.measurements, "measurements", 128)?;
+        optional_text(&self.tattoos, "tattoos", 2048)?;
+        optional_text(&self.piercings, "piercings", 2048)?;
+        optional_text(&self.overview, "overview", 4096)?;
+        ensure!(
+            self.height.is_none_or(|value| value <= 300),
+            "invalid height"
+        );
+        ensure!(
+            self.weight.is_none_or(|value| value <= 1000),
+            "invalid weight"
+        );
+        Ok(())
+    }
+}
+
+impl PerformerDetails {
+    fn validate(&mut self, manifest: &Manifest) -> Result<()> {
+        self.summary.validate(manifest)?;
+        warnings(&self.warnings)
+    }
+}
+
+impl PerformerLink {
+    fn validate(&self) -> Result<()> {
+        if let Some(id) = &self.id {
+            bounded_text(id, "performer id", 512)?;
+        }
+        if let Some(name) = &self.name {
+            bounded_text(name, "performer name", 512)?;
+        }
+        image(&self.image)?;
+        ensure!(
+            self.id.is_some() || self.name.is_some(),
+            "performer link requires an id or name"
+        );
+        Ok(())
+    }
+}
+
+impl GallerySummary {
+    fn validate(&mut self, manifest: &Manifest) -> Result<()> {
+        self.source = manifest.id.clone();
+        self.adult = manifest.category == "adult" || self.adult;
+        text(&self.id, "id")?;
+        optional_text(&self.title, "title", 512)?;
+        image(&self.homepage)?;
+        optional_text(&self.overview, "overview", 4096)?;
+        image(&self.image)?;
+        date(&self.date)?;
+        rating(self.rating)?;
+        optional_text(&self.studio, "studio", 512)?;
+        text_list(&self.tags, "tag", 512, 256)?;
+        text_list(&self.performer_ids, "performer id", 512, 1000)?;
+        Ok(())
+    }
+}
+
+impl GalleryDetails {
+    fn validate(&mut self, manifest: &Manifest) -> Result<()> {
+        self.summary.validate(manifest)?;
+        ensure!(self.performers.len() <= 1000, "too many performers");
+        for performer in &self.performers {
+            performer.validate()?;
+        }
+        warnings(&self.warnings)
+    }
+}
+
+impl ImageSummary {
+    fn validate(&mut self, manifest: &Manifest) -> Result<()> {
+        self.source = manifest.id.clone();
+        self.adult = manifest.category == "adult" || self.adult;
+        text(&self.id, "id")?;
+        optional_text(&self.title, "title", 512)?;
+        if let Some(number) = &self.catalog_number {
+            bounded_text(number, "catalog_number", 128)?;
+            ensure!(
+                !number.chars().any(char::is_control),
+                "invalid catalog_number"
+            );
+        }
+        image(&self.homepage)?;
+        optional_text(&self.overview, "overview", 4096)?;
+        image(&self.image)?;
+        date(&self.date)?;
+        rating(self.rating)?;
+        optional_text(&self.studio, "studio", 512)?;
+        text_list(&self.tags, "tag", 512, 256)?;
+        text_list(&self.performer_ids, "performer id", 512, 1000)?;
+        Ok(())
+    }
+}
+
+impl ImageDetails {
+    fn validate(&mut self, manifest: &Manifest) -> Result<()> {
+        self.summary.validate(manifest)?;
+        ensure!(self.performers.len() <= 1000, "too many performers");
+        for performer in &self.performers {
+            performer.validate()?;
+        }
+        warnings(&self.warnings)
+    }
+}
+
+/// Validates a script result against the model for the resource it targets.
+/// The media path keeps the original summary/details split; performer search
+/// returns summaries while every other entry point returns full details.
+pub fn normalize_resource(
+    resource: &str,
+    operation: &str,
+    output: Value,
+    manifest: &Manifest,
+) -> Result<Value> {
+    match resource {
+        "media" => normalize(
+            output,
+            if operation == "search" {
+                "search"
+            } else {
+                "details"
+            },
+            manifest,
+        ),
+        "performer" if operation == "search" => {
+            let mut items: Vec<PerformerSummary> =
+                serde_json::from_value(output).context("invalid performer search schema")?;
+            ensure!(items.len() <= 500, "search returned more than 500 items");
+            for item in &mut items {
+                item.validate(manifest)?;
+            }
+            Ok(serde_json::to_value(items)?)
+        }
+        "performer" => {
+            let mut details: PerformerDetails =
+                serde_json::from_value(output).context("invalid performer details schema")?;
+            details.validate(manifest)?;
+            Ok(serde_json::to_value(details)?)
+        }
+        "gallery" if operation == "search" => bail!("gallery does not support search"),
+        "gallery" => {
+            let mut details: GalleryDetails =
+                serde_json::from_value(output).context("invalid gallery details schema")?;
+            details.validate(manifest)?;
+            Ok(serde_json::to_value(details)?)
+        }
+        "image" if operation == "search" => bail!("image does not support search"),
+        "image" => {
+            let mut details: ImageDetails =
+                serde_json::from_value(output).context("invalid image details schema")?;
+            details.validate(manifest)?;
+            Ok(serde_json::to_value(details)?)
+        }
+        other => bail!("unsupported resource type: {other}"),
     }
 }
 

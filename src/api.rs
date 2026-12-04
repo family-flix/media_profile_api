@@ -5,10 +5,13 @@ use crate::{
 use anyhow::Result;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{
+        DefaultBodyLimit, Path, Query, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -27,6 +30,14 @@ pub struct AppState {
     slots: Arc<Semaphore>,
     admin_token: Option<String>,
     config: Value,
+    /// Upper bound for sources fanned out by a single aggregate search.
+    source_budget: usize,
+    /// Optional browser-solved Cloudflare credentials replayed for matching hosts.
+    clearance: Option<Arc<crate::clearance::ClearanceStore>>,
+    /// Optional static cookies loaded from `COOKIE_FILE`, matched by host.
+    cookies: Option<Arc<crate::clearance::CookieJar>>,
+    /// Optional CDP browser used by scripts that need rendered pages.
+    browser: Option<Arc<crate::browser::BrowserSettings>>,
 }
 
 impl AppState {
@@ -43,7 +54,34 @@ impl AppState {
             slots: Arc::new(Semaphore::new(concurrency)),
             admin_token,
             config,
+            source_budget: 100,
+            clearance: None,
+            cookies: None,
+            browser: None,
         })
+    }
+
+    pub fn with_source_budget(mut self, budget: usize) -> Self {
+        self.source_budget = budget;
+        self
+    }
+
+    pub fn with_clearance(
+        mut self,
+        clearance: Option<Arc<crate::clearance::ClearanceStore>>,
+    ) -> Self {
+        self.clearance = clearance;
+        self
+    }
+
+    pub fn with_cookies(mut self, cookies: Option<Arc<crate::clearance::CookieJar>>) -> Self {
+        self.cookies = cookies;
+        self
+    }
+
+    pub fn with_browser(mut self, browser: Option<Arc<crate::browser::BrowserSettings>>) -> Self {
+        self.browser = browser;
+        self
     }
 }
 
@@ -59,13 +97,45 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/ping", get(health))
         .route("/search", get(search))
         .route("/api/v1/search", get(search))
+        .route("/ws/search", get(search_ws))
+        .route("/api/v1/ws/search", get(search_ws))
         .route("/details", get(details))
         .route("/api/v1/details", get(details))
+        .route("/details/url", get(details_url))
+        .route("/api/v1/details/url", get(details_url))
+        .route("/fragment", post(fragment))
+        .route("/api/v1/fragment", post(fragment))
+        .route("/performer/search", get(performer_search))
+        .route("/api/v1/performer/search", get(performer_search))
+        .route("/performer/details", get(performer_details))
+        .route("/api/v1/performer/details", get(performer_details))
+        .route("/performer/details/url", get(performer_details_url))
+        .route("/api/v1/performer/details/url", get(performer_details_url))
+        .route("/performer/fragment", post(performer_fragment))
+        .route("/api/v1/performer/fragment", post(performer_fragment))
+        .route("/gallery/details", get(gallery_details))
+        .route("/api/v1/gallery/details", get(gallery_details))
+        .route("/gallery/details/url", get(gallery_details_url))
+        .route("/api/v1/gallery/details/url", get(gallery_details_url))
+        .route("/gallery/fragment", post(gallery_fragment))
+        .route("/api/v1/gallery/fragment", post(gallery_fragment))
+        .route("/image/details", get(image_details))
+        .route("/api/v1/image/details", get(image_details))
+        .route("/image/details/url", get(image_details_url))
+        .route("/api/v1/image/details/url", get(image_details_url))
+        .route("/image/fragment", post(image_fragment))
+        .route("/api/v1/image/fragment", post(image_fragment))
         .route("/scripts", get(list_scripts))
         .route(
             "/scripts/{id}",
             axum::routing::put(install_script).delete(remove_script),
         )
+        .route("/admin/clearance", post(refresh_clearance))
+        .route("/api/v1/admin/clearance", post(refresh_clearance))
+        .route("/admin/browser", get(browser_info))
+        .route("/api/v1/admin/browser", get(browser_info))
+        .route("/admin/browser/restart", post(restart_browser))
+        .route("/api/v1/admin/browser/restart", post(restart_browser))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .with_state(state)
 }
@@ -185,7 +255,7 @@ fn name_match_key(name: &str, keyword: &str) -> (u8, usize) {
 async fn invoke(
     state: Arc<AppState>,
     script: Script,
-    operation: &'static str,
+    operation: String,
     mut input: Value,
 ) -> (Script, Duration, Result<Value, String>) {
     let started = Instant::now();
@@ -207,11 +277,17 @@ async fn invoke(
             }
         };
     let timeout = state.timeout;
+    let clearance = state.clearance.clone();
+    let cookies = state.cookies.clone();
+    let browser = state.browser.clone();
     let current = script.clone();
     // The permit lives in the worker so HTTP cancellation cannot release a running JS slot.
     let result = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        runner::run(&current, operation, input, timeout).map_err(|error| format!("{error:#}"))
+        runner::run_with_context(
+            &current, &operation, input, timeout, clearance, cookies, browser,
+        )
+        .map_err(|error| format!("{error:#}"))
     })
     .await
     .map_err(|error| error.to_string())
@@ -223,6 +299,25 @@ async fn search(
     State(state): State<Arc<AppState>>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Response, ApiError> {
+    search_for(state, "media", query).await
+}
+
+struct SearchPlan {
+    keyword: String,
+    page: u16,
+    include_adult: bool,
+    /// True when the caller named explicit sources; disables aggregate scoring.
+    requested: bool,
+    scripts: Vec<Script>,
+    weights: BTreeMap<String, i32>,
+    script_errors: BTreeMap<String, String>,
+}
+
+async fn plan_search(
+    state: &Arc<AppState>,
+    resource: &'static str,
+    query: &SearchQuery,
+) -> Result<SearchPlan, ApiError> {
     let keyword = query.keyword.trim();
     if keyword.is_empty() || keyword.chars().count() > 80 || keyword.chars().any(char::is_control) {
         return Err(bad("keyword must contain 1..80 characters"));
@@ -230,7 +325,7 @@ async fn search(
     if !(1..=50).contains(&query.page) {
         return Err(bad("page must be 1..50"));
     }
-    let snapshot = snapshot(&state).await?;
+    let snapshot = snapshot(state).await?;
     let requested: Option<BTreeSet<String>> = query
         .sources
         .as_ref()
@@ -243,8 +338,13 @@ async fn search(
             if let Some(error) = snapshot.errors.get(id) {
                 return Err(bad(format!("invalid script {id}: {error}")));
             }
-            if !snapshot.scripts.iter().any(|s| &s.manifest.id == id) {
+            let Some(script) = snapshot.scripts.iter().find(|s| &s.manifest.id == id) else {
                 return Err(bad(format!("unknown source: {id}")));
+            };
+            if !script.manifest.supports(resource, "search") {
+                return Err(bad(format!(
+                    "source {id} does not support {resource}.search"
+                )));
             }
         }
     }
@@ -253,7 +353,9 @@ async fn search(
         .into_iter()
         .filter(|s| {
             requested.as_ref().map_or(
-                query.include_adult || s.manifest.category != "adult",
+                s.manifest.default_enabled
+                    && s.manifest.supports(resource, "search")
+                    && (query.include_adult || s.manifest.category != "adult"),
                 |ids| ids.contains(&s.manifest.id),
             )
         })
@@ -264,17 +366,61 @@ async fn search(
             "no matching scripts installed".into(),
         ));
     }
-    let weights: BTreeMap<_, _> = scripts
+    if requested.is_none() && scripts.len() > state.source_budget {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "aggregate search would run {} sources (limit {}); specify sources or raise SEARCH_MAX_SOURCES",
+                scripts.len(),
+                state.source_budget
+            ),
+        ));
+    }
+    let weights = scripts
         .iter()
         .map(|script| (script.manifest.id.clone(), script.manifest.weight))
         .collect();
+    Ok(SearchPlan {
+        keyword: keyword.to_string(),
+        page: query.page,
+        include_adult: query.include_adult,
+        requested: requested.is_some(),
+        scripts,
+        weights,
+        script_errors: snapshot.errors,
+    })
+}
+
+fn aggregate_order(list: &mut [Value], keyword: &str, weights: &BTreeMap<String, i32>) {
+    let keyword = normalize_name(keyword);
+    list.sort_by_cached_key(|item| {
+        let name = item
+            .get("name")
+            .or_else(|| item.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let weight = weights
+            .get(item["source"].as_str().unwrap_or_default())
+            .copied()
+            .unwrap_or_default();
+        (name_match_key(name, &keyword), Reverse(weight))
+    });
+}
+
+async fn search_for(
+    state: Arc<AppState>,
+    resource: &'static str,
+    query: SearchQuery,
+) -> Result<Response, ApiError> {
+    let plan = plan_search(&state, resource, &query).await?;
+    let operation = format!("{resource}.search");
     let mut tasks = JoinSet::new();
-    for script in scripts {
+    for script in plan.scripts {
         tasks.spawn(invoke(
             state.clone(),
             script,
-            "search",
-            json!({"keyword":keyword,"page":query.page,"include_adult":query.include_adult}),
+            operation.clone(),
+            json!({"keyword":plan.keyword,"page":plan.page,"include_adult":plan.include_adult}),
         ));
     }
     let mut results = Vec::new();
@@ -297,22 +443,10 @@ async fn search(
             Ok(_) => unreachable!("runner validates search output"),
         }
     }
-    if requested.is_none() {
-        let keyword = normalize_name(keyword);
-        list.sort_by_cached_key(|item| {
-            let name = item
-                .get("name")
-                .or_else(|| item.get("title"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let weight = weights
-                .get(item["source"].as_str().unwrap_or_default())
-                .copied()
-                .unwrap_or_default();
-            (name_match_key(name, &keyword), Reverse(weight))
-        });
+    if !plan.requested {
+        aggregate_order(&mut list, &plan.keyword, &plan.weights);
     }
-    let data = json!({"page":query.page,"returned_results":list.len(),"results":list,"total_results":null,"total_pages":null,"sources":sources,"script_errors":snapshot.errors});
+    let data = json!({"page":plan.page,"returned_results":list.len(),"results":list,"total_results":null,"total_pages":null,"sources":sources,"script_errors":plan.script_errors});
     if successes == 0 {
         return Ok((
             StatusCode::BAD_GATEWAY,
@@ -321,6 +455,84 @@ async fn search(
             .into_response());
     }
     Ok(ok(data).into_response())
+}
+
+async fn search_ws(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<SearchQuery>,
+) -> Response {
+    match plan_search(&state, "media", &query).await {
+        Ok(plan) => ws.on_upgrade(move |socket| run_search_ws(socket, state, plan)),
+        Err(error) => error.into_response(),
+    }
+}
+
+async fn run_search_ws(mut socket: WebSocket, state: Arc<AppState>, plan: SearchPlan) {
+    let operation = String::from("media.search");
+    let mut tasks = JoinSet::new();
+    for script in plan.scripts {
+        tasks.spawn(invoke(
+            state.clone(),
+            script,
+            operation.clone(),
+            json!({"keyword":plan.keyword,"page":plan.page,"include_adult":plan.include_adult}),
+        ));
+    }
+    let mut list = Vec::new();
+    let mut sources = Vec::new();
+    let mut successes = 0usize;
+    while let Some(joined) = tasks.join_next().await {
+        let Ok((script, elapsed, result)) = joined else {
+            continue;
+        };
+        let id = script.manifest.id.clone();
+        let version = script.manifest.version.clone();
+        let weight = script.manifest.weight;
+        let elapsed_ms = elapsed.as_millis();
+        let (count, error, items): (usize, Value, Vec<Value>) = match result {
+            Ok(Value::Array(items)) => {
+                successes += 1;
+                let count = items.len();
+                list.extend(items.iter().cloned());
+                (count, Value::Null, items)
+            }
+            Err(error) => (0, Value::String(error), Vec::new()),
+            Ok(_) => unreachable!("runner validates search output"),
+        };
+        sources.push(json!({"source":id,"version":version,"weight":weight,"elapsed_ms":elapsed_ms,"count":count,"error":error.clone()}));
+        let message = json!({
+            "type": "source",
+            "source": id,
+            "version": version,
+            "weight": weight,
+            "elapsed_ms": elapsed_ms,
+            "count": count,
+            "error": error.clone(),
+            "results": items,
+        });
+        if socket
+            .send(Message::Text(message.to_string().into()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+    if !plan.requested {
+        aggregate_order(&mut list, &plan.keyword, &plan.weights);
+    }
+    let done = json!({
+        "type": "done",
+        "page": plan.page,
+        "returned_results": list.len(),
+        "results": list,
+        "sources": sources,
+        "script_errors": plan.script_errors,
+        "all_failed": successes == 0,
+    });
+    let _ = socket.send(Message::Text(done.to_string().into())).await;
+    let _ = socket.send(Message::Close(None)).await;
 }
 
 #[derive(Deserialize)]
@@ -332,6 +544,14 @@ struct DetailsQuery {
 async fn details(
     State(state): State<Arc<AppState>>,
     Query(query): Query<DetailsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    details_for(state, "media", query).await
+}
+
+async fn details_for(
+    state: Arc<AppState>,
+    resource: &'static str,
+    query: DetailsQuery,
 ) -> Result<Json<Value>, ApiError> {
     if !valid_id(&query.source)
         || query.id.trim().is_empty()
@@ -349,9 +569,214 @@ async fn details(
         .into_iter()
         .find(|s| s.manifest.id == query.source)
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "source not found".into()))?;
-    let (_, _, result) = invoke(state, script, "details", json!({"id":query.id})).await;
+    if !script.manifest.supports(resource, "details") {
+        return Err(bad(format!(
+            "source {} does not support {resource}.details",
+            query.source
+        )));
+    }
+    let (_, _, result) = invoke(
+        state,
+        script,
+        format!("{resource}.details"),
+        json!({"id":query.id}),
+    )
+    .await;
     let data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
     Ok(ok(data))
+}
+
+#[derive(Deserialize)]
+struct DetailsUrlQuery {
+    #[serde(alias = "platform")]
+    source: String,
+    url: String,
+}
+async fn details_url(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DetailsUrlQuery>,
+) -> Result<Json<Value>, ApiError> {
+    details_url_for(state, "media", query).await
+}
+
+async fn details_url_for(
+    state: Arc<AppState>,
+    resource: &'static str,
+    query: DetailsUrlQuery,
+) -> Result<Json<Value>, ApiError> {
+    if !valid_id(&query.source) || query.url.len() > 2048 || query.url.chars().any(char::is_control)
+    {
+        return Err(bad("source and url are required"));
+    }
+    let snapshot = snapshot(&state).await?;
+    if let Some(error) = snapshot.errors.get(&query.source) {
+        return Err(bad(format!("invalid script: {error}")));
+    }
+    let script = snapshot
+        .scripts
+        .into_iter()
+        .find(|s| s.manifest.id == query.source)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "source not found".into()))?;
+    if !script.manifest.supports(resource, "url") {
+        return Err(bad(format!(
+            "source {} does not support {resource}.url",
+            query.source
+        )));
+    }
+    let url =
+        reqwest::Url::parse(&query.url).map_err(|_| bad("url must be an absolute HTTPS URL"))?;
+    if url.scheme() != "https"
+        || url.username() != ""
+        || url.password().is_some()
+        || !url
+            .host_str()
+            .is_some_and(|host| script.manifest.domains.iter().any(|domain| host == domain))
+    {
+        return Err(bad(
+            "url must be an HTTPS URL on a host declared by the source",
+        ));
+    }
+    let (_, _, result) = invoke(
+        state,
+        script,
+        format!("{resource}.url"),
+        json!({"url":url.as_str()}),
+    )
+    .await;
+    let data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    Ok(ok(data))
+}
+
+#[derive(Deserialize)]
+struct FragmentBody {
+    source: String,
+    title: Option<String>,
+    catalog_number: Option<String>,
+    filename: Option<String>,
+    fingerprint: Option<String>,
+}
+async fn fragment(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<FragmentBody>,
+) -> Result<Json<Value>, ApiError> {
+    fragment_for(state, "media", body).await
+}
+
+async fn fragment_for(
+    state: Arc<AppState>,
+    resource: &'static str,
+    body: FragmentBody,
+) -> Result<Json<Value>, ApiError> {
+    if !valid_id(&body.source) {
+        return Err(bad("invalid source ID"));
+    }
+    let mut input = serde_json::Map::new();
+    for (key, value) in [
+        ("title", body.title),
+        ("catalog_number", body.catalog_number),
+        ("filename", body.filename),
+        ("fingerprint", body.fingerprint),
+    ] {
+        let Some(value) = value else { continue };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if value.chars().count() > 4096 || value.chars().any(char::is_control) {
+            return Err(bad(format!("invalid fragment {key}")));
+        }
+        input.insert(key.to_string(), Value::String(value.to_string()));
+    }
+    if input.is_empty() {
+        return Err(bad(
+            "provide at least one of title, catalog_number, filename, or fingerprint",
+        ));
+    }
+    let snapshot = snapshot(&state).await?;
+    if let Some(error) = snapshot.errors.get(&body.source) {
+        return Err(bad(format!("invalid script: {error}")));
+    }
+    let script = snapshot
+        .scripts
+        .into_iter()
+        .find(|s| s.manifest.id == body.source)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "source not found".into()))?;
+    if !script.manifest.supports(resource, "fragment") {
+        return Err(bad(format!(
+            "source {} does not support {resource}.fragment",
+            body.source
+        )));
+    }
+    let (_, _, result) = invoke(
+        state,
+        script,
+        format!("{resource}.fragment"),
+        Value::Object(input),
+    )
+    .await;
+    let data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    Ok(ok(data))
+}
+
+async fn performer_search(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<SearchQuery>,
+) -> Result<Response, ApiError> {
+    search_for(state, "performer", query).await
+}
+async fn performer_details(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DetailsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    details_for(state, "performer", query).await
+}
+async fn performer_details_url(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DetailsUrlQuery>,
+) -> Result<Json<Value>, ApiError> {
+    details_url_for(state, "performer", query).await
+}
+async fn performer_fragment(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<FragmentBody>,
+) -> Result<Json<Value>, ApiError> {
+    fragment_for(state, "performer", body).await
+}
+async fn gallery_details(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DetailsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    details_for(state, "gallery", query).await
+}
+async fn gallery_details_url(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DetailsUrlQuery>,
+) -> Result<Json<Value>, ApiError> {
+    details_url_for(state, "gallery", query).await
+}
+async fn gallery_fragment(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<FragmentBody>,
+) -> Result<Json<Value>, ApiError> {
+    fragment_for(state, "gallery", body).await
+}
+async fn image_details(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DetailsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    details_for(state, "image", query).await
+}
+async fn image_details_url(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DetailsUrlQuery>,
+) -> Result<Json<Value>, ApiError> {
+    details_url_for(state, "image", query).await
+}
+async fn image_fragment(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<FragmentBody>,
+) -> Result<Json<Value>, ApiError> {
+    fragment_for(state, "image", body).await
 }
 
 fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -405,6 +830,106 @@ async fn remove_script(
         return Err(ApiError(StatusCode::NOT_FOUND, "script not found".into()));
     }
     Ok(ok(json!({"removed":true})))
+}
+
+#[derive(Deserialize)]
+struct ClearanceBody {
+    source: String,
+    url: String,
+}
+
+/// Solve a source's Cloudflare challenge in the sandbox browser and cache the
+/// resulting cookies for this host. Admin-only: it drives an external browser.
+async fn refresh_clearance(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<ClearanceBody>,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    let store = state.clearance.clone().ok_or_else(|| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "set SANDBROWSER_URL and SANDBROWSER_SANDBOX to enable clearance".into(),
+        )
+    })?;
+    let snapshot = snapshot(&state).await?;
+    let script = snapshot
+        .scripts
+        .iter()
+        .find(|script| script.manifest.id == body.source)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "source not found".into()))?;
+    let parsed = reqwest::Url::parse(body.url.trim())
+        .map_err(|_| bad("url must be an absolute HTTPS URL"))?;
+    let host = match (parsed.scheme(), parsed.host_str()) {
+        ("https", Some(host)) => host.to_string(),
+        _ => return Err(bad("url must be an absolute HTTPS URL")),
+    };
+    if !script
+        .manifest
+        .domains
+        .iter()
+        .any(|domain| runner::host_allowed(&host, domain))
+    {
+        return Err(bad("url host is not declared by the source"));
+    }
+    let credentials = store
+        .solve(parsed.as_str())
+        .await
+        .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    Ok(ok(json!({
+        "source": body.source,
+        "host": host,
+        "user_agent": credentials.user_agent,
+        "cookie_count": credentials.cookies.len(),
+    })))
+}
+
+fn browser_or_unconfigured(
+    state: &AppState,
+) -> Result<Arc<crate::browser::BrowserSettings>, ApiError> {
+    state.browser.clone().ok_or_else(|| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "set SANDBROWSER_URL and SANDBROWSER_SANDBOX or CDP_URL to enable the browser".into(),
+        )
+    })
+}
+
+/// Report the configured browser backend, its version, and the number of open
+/// page targets. Admin-only: it connects to the CDP endpoint.
+async fn browser_info(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    let settings = browser_or_unconfigured(&state)?;
+    let deadline = Instant::now() + state.timeout;
+    let info = tokio::task::spawn_blocking(move || {
+        crate::browser::BrowserState::info(&settings, deadline)
+    })
+    .await
+    .map_err(internal)?
+    .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    Ok(ok(info))
+}
+
+/// Restart the sandbrowser-managed browser process. Direct CDP endpoints cannot
+/// be restarted by this service and are rejected with a 400.
+async fn restart_browser(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    let settings = browser_or_unconfigured(&state)?;
+    if settings.backend_name() == "direct" {
+        return Err(bad("restart is only supported by the sandbrowser backend"));
+    }
+    let deadline = Instant::now() + state.timeout;
+    let result = tokio::task::spawn_blocking(move || settings.restart(deadline))
+        .await
+        .map_err(internal)?
+        .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    Ok(ok(result))
 }
 
 #[cfg(test)]
