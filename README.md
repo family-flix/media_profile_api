@@ -2,7 +2,7 @@
 
 Rust HTTP 服务，通过可热更新的 JavaScript 脚本并发搜索影视资料、获取详情和分集。运行时内嵌 QuickJS，无需 Node.js、浏览器或数据库。
 
-原 TypeScript 源码暂留作迁移参考，已退出启动链路。旧的分析、榜单、豆瓣、数据库写入及静态资源接口没有迁移；TMDB 通过统一的脚本来源接入；调用方需改用下面的 `search` / `details` 契约。旧 `yarn.lock`、Prisma 和前端构建配置也不用于 Rust 服务。
+原 TypeScript 源码暂留作迁移参考，已退出启动链路。旧的分析、榜单、数据库写入及静态资源接口没有迁移；TMDB、豆瓣（影视/音乐/图书）通过统一的脚本来源接入；调用方需改用下面的 `search` / `details` 契约。旧 `yarn.lock`、Prisma 和前端构建配置也不用于 Rust 服务。
 
 ## 启动
 
@@ -27,7 +27,7 @@ cargo build --release --locked
 
 前端源码位于 `frontend/`，使用纯 JavaScript ES 模块，无构建工具和第三方运行时依赖：`model.mjs` 管理接口请求、状态、翻页及请求取消，`view.mjs` 渲染页面并绑定交互，`style.css` 负责桌面和手机布局。页面通过同源 `/scripts`、`/search`、`/details` 接口工作，无需另启前端服务或配置跨域。静态资源编译进 Rust 程序，修改前端后需重新运行 `cargo run`；来源脚本仍然热加载。
 
-输入关键词搜索，可选择一个或多个来源，或勾选“包含成人来源”。不选择来源时使用服务默认聚合与排序。点击结果海报获取详情；剧集可切换季并查看分集，来源网站与分集链接在新标签页打开。部分来源失败会保留其他搜索结果并显示可展开的错误原因。查询条件保存在页面 URL，复制链接或刷新可恢复查询。翻页对应各来源的当前页，页面不推测完整页数。
+输入关键词搜索，可选择一个或多个来源，或勾选“包含成人来源”。不选择来源时使用服务默认聚合与排序。来源菜单内置搜索框，可按名称筛选来源列表。搜索提供**实时推送**（WebSocket）与**同步**（HTTP）两种方式，默认实时推送：来源完成即把该来源结果推送到页面，减少等待；两段式按钮可切换，地址栏以 `mode=sync` 记住同步选择，无 WebSocket 环境自动回退同步。搜索完成后，结果上方会按来源显示筛选条（含各来源结果数），点选即可只看某几个来源的当前页结果，无需重新搜索；“全部”或再次点选已选来源即可恢复。在来源菜单中勾选或取消来源也会即时刷新已显示的结果（按来源收窄），同样不会重新发起搜索。点击结果海报获取详情；剧集可切换季并查看分集，来源网站与分集链接在新标签页打开。部分来源失败会保留其他搜索结果并显示可展开的错误原因。查询条件保存在页面 URL，复制链接或刷新可恢复查询。翻页对应各来源的当前页，页面不推测完整页数。
 
 可用 Node.js 20+ 运行前端状态测试：`npm run test:frontend`。`npm test` 运行 Rust 和前端测试。
 
@@ -52,6 +52,10 @@ curl 'http://127.0.0.1:3201/scripts'
 
 `/api/v1/search`、`/api/v1/details` 是同一接口的别名。`keyword` 也接受 `q`；搜索来源也接受 `source` / `platform`；详情来源也接受 `platform`。
 
+**实时搜索（WebSocket）：** `GET /ws/search`（别名 `/api/v1/ws/search`）接受与 `/search` 完全相同的查询参数（`keyword`、`page`、`sources`、`include_adult`），在升级前完成参数与来源校验，校验失败按普通 HTTP 错误返回。连接建立后，每个来源完成即推送一条 JSON 文本帧 `{"type":"source", source, version, weight, elapsed_ms, count, error, results}`；全部完成后推送一条 `{"type":"done", page, returned_results, results, sources, script_errors, all_failed}` 并关闭连接。`done.results` 的排序规则、`sources` 与 `script_errors` 结构与同步 `/search` 一致。示例：`curl --no-buffer --header 'Connection: Upgrade' --header 'Upgrade: websocket' --header 'Sec-WebSocket-Key: ...' --header 'Sec-WebSocket-Version: 13' 'http://127.0.0.1:3201/ws/search?keyword=三体'`。
+
+**URL 详情与片段匹配：** 声明了 `media.url` 的来源可用 `GET /details/url?source=<id>&url=<url>`，URL 必须是该来源声明域名上的 HTTPS 地址；JavDB 已支持。声明了 `media.fragment` 的来源可用 `POST /fragment`，JSON 为 `{source, title?, catalog_number?, filename?, fingerprint?}`，至少提供一项。未声明能力的来源调用这两个入口会返回 400，不会伪造搜索结果。可用能力见 `/scripts` 返回的 `capabilities`。
+
 搜索返回示例（字段值仅用于说明契约）：
 
 ```json
@@ -67,7 +71,7 @@ curl 'http://127.0.0.1:3201/scripts'
     "total_results": null,
     "total_pages": null,
     "sources": [
-      { "source": "hongguo", "version": "1.1.1", "weight": 0, "elapsed_ms": 123, "count": 1, "error": null }
+      { "source": "hongguo", "version": "1.2.0", "weight": 0, "elapsed_ms": 123, "count": 1, "error": null }
     ],
     "script_errors": {}
   }
@@ -95,8 +99,14 @@ curl 'http://127.0.0.1:3201/scripts'
 | 视频 | `mgtv` | collection_id/video_id |
 | 短剧 | `hongguo` | series_id |
 | 影视资料 | `tmdb` | movie:电影ID 或 tv:剧集ID，例如 movie:550、tv:1399 |
+| 影视资料 | `douban_movie` | movie:电影ID 或 tv:剧集ID，例如 movie:3541415、tv:2373195；搜索电影与电视剧 |
+| 音乐 | `douban_music` | music:条目ID，例如 music:27077263；搜索专辑 |
+| 书籍 | `douban_book` | book:条目ID，例如 book:1084336；搜索图书 |
 | 成人影视 | `avmoo`、`javbus`、`javlibrary`、`jabletv`、`pornhub`、`xvideos`、`youporn`、`redtube`、`tube8`、`eporner` | 搜索返回的站内路径，含查询参数时须 URL 编码 |
 | 社区详情来源 | `javdb`（成人分类） | 搜索返回的 /v/站内ID，也接受对应的 JavDB 完整 URL |
+| 社区 URL/片段来源 | `stash_10musume`、`stash_1pondo`（成人分类） | 仅支持 `GET /details/url` 与 `POST /fragment`，不提供搜索 |
+
+豆瓣三个来源声明 `default_enabled: false`，默认不参与聚合；需显式传入 `sources=douban_movie`、`sources=douban_music` 或 `sources=douban_book` 调用。豆瓣匿名搜索不分页，`page>1` 返回空列表。
 
 成人来源默认不参与聚合。可以指定 `sources=javbus,eporner`，或传 `include_adult=true` 搜索全部已安装来源。成人来源通过静态页面的影片卡片和 JSON-LD / Open Graph / 页面字段提取资料。
 
@@ -104,17 +114,27 @@ Eporner 和 Pornhub 的网页搜索会用 HTTP 404 表示无匹配。脚本仅�
 
 ### Stash 社区详情脚本
 
-新增 `scripts/javdb.js`，将 Stash CommunityScrapers 的 JavDB 中英文规则改编为当前运行器可直接执行的纯 JS 来源，无需安装或运行 Stash。使用现有 `/search?...&sources=javdb` 搜索，再将返回的 id 原样交给 `/details?source=javdb&id=...`；也可以在前端来源菜单选择 JavDB 后查询和点击海报查看详情。它属于成人分类，默认聚合不启用。
+新增 `scripts/javdb.js`，将 Stash CommunityScrapers 的 JavDB 中英文规则改编为当前运行器可直接执行的纯 JS 来源，无需安装或运行 Stash。使用现有 `/search?...&sources=javdb` 搜索，再将返回的 id 原样交给 `/details?source=javdb&id=...`；也可以在前端来源菜单选择 JavDB 后查询和点击海报查看详情。它还声明了 `media.url`，可把合法的 JavDB 详情页 URL 交给 `GET /details/url?source=javdb&url=...`。它属于成人分类，默认聚合不启用。
 
 搜索返回标题、封面、站内 ID、作品编号 `catalog_number`。详情补充发行日期、时长（分钟）、原名、演员 `credits.cast`、导演 `credits.crew`、分类 `genres` 和片商/发行方 `production_companies`。来源分类没有 TMDB 编号时保持 id=null，不伪造评分或剧集季数；canonical URL 与请求 ID 不匹配会报错。前端已展示编号、片商与导演。
 
 脚本声明可选 `cookie` 和 `language`（zh/en，默认 zh），例如 `SCRIPT_CONFIG={"javdb":{"language":"zh","cookie":"填写自己的有效 Cookie"}}`。实际配置仍通过环境变量或 `.env` 读取，修改配置后需重启服务；脚本内容可热更新。验证页、登录页和 403 会明确失败，该脚本不处理浏览器验证。
 
-该脚本基于上游 AGPL-3.0 规则改编，完整许可证、参考提交及修改记录见 [第三方声明](THIRD_PARTY_NOTICES.md)。本次先适配 JavDB；Stash 社区的其他站点和 Python/YAML 刮削器需要逐一转换和验证。
+该脚本基于上游 AGPL-3.0 规则改编，完整许可证、参考提交及修改记录见 [第三方声明](THIRD_PARTY_NOTICES.md)。构建期工具 `tools/stash_convert.rb` 可把声明式 `scrapeJson`/`scrapeXPath` 子集转换为原生 JS：已生成 493 个 Stash 社区来源（444 个 `scrapeXPath`，其中 6 个为混合 `scrapeXPath+scrapeJson`，含 65 个多 scraper 分派、23 个 `subScraper` 与 67 个 `javascript` 后处理脚本；49 个纯 `scrapeJson`），覆盖 URL 与片段查询。运行时提供受控 XPath 1.0 子集（`xpath`/`xpath_text`）、GJSON 筛选/投影/修饰符、Go 时间布局解析、`subtractDays` 与异步 `subScraper`/`javascript` 后处理；剩余的单位换算、演员/图库/图片资源与 Python/PowerShell、特殊驱动规则仍需逐一接入和验证（场景 `Groups` 字段在生成时直接丢弃），详见[脚本说明](docs/scripts.md#从-stash-社区规则生成脚本)。
 
-红果上游会混入关联推荐，脚本只保留标题包含关键词的条目（忽略大小写和空白），仅简介相关的推荐不会算命中。筛选范围为上游当前页；没有标题命中时返回空列表，不额外遍历其他页。
+使用上游共享 `AyloAPI` 客户端的 35 个站点（Babes、Brazzers、Mofos 等）由 `tools/stash_aylo.mjs` 生成，共享逻辑实现于 `@media/core` 的 `aylo` 客户端（令牌发现、`site-api.project1service.com` 查询、场景/演员/图库映射），支持影视搜索/片段/链接与演员、图库入口。已知限制：本项目无 group 资源，`groupByURL` 不迁移；基于 HEAD 重定向的旧链接规范化与 Aylo 的按 ID 媒体详情不迁移。详见[计划 §4.3](docs/stash-community-migration-plan.md)。
 
-在线可用性取决于站点接口、网络地域、Cookie 与验证状态。当前没有浏览器验证后端；参考库中需要浏览器才能访问的来源，在验证页会明确失败。离线夹具覆盖解析和生命周期，不代表全部来源已通过线上巡检。
+使用上游共享 `Altwolia` Algolia 客户端的 34 个站点（Evil Angel、Wicked、Adult Time、VirtualRealPorn 等）由 `tools/stash_altwolia.mjs` 生成，共享逻辑实现于 `@media/core` 的 `altwolia`/`vrp` 客户端（首页令牌解析、`all_scenes`/`all_photosets`/`all_actors_latest_desc` 索引查询、场景号拼接与站点后处理），支持影视/图库/演员入口。已知限制：本项目无 group 资源，`movieByURL`/`groupByURL` 不迁移；`has_own_site` 的 HEAD 重定向判定改为显式 `retired` 名单，跨站补全（发行日期、own-site 演员链接）不再执行。详见[计划 §4.4](docs/stash-community-migration-plan.md)。
+
+使用上游共享 `FAKNetwork` 客户端的 5 个站点（FaKings、MadLifes、Nigged、PepePorn、PornerMates）由 `tools/stash_faknetworks.mjs` 生成，共享逻辑实现于 `@media/core` 的 `faknetworks` 客户端（`api.faknetworks.com` 详情/搜索/标签表、封面候选 HEAD 探测、`serie` 片商解析），支持影视搜索/片段/链接。已知限制：改名旧 slug 的恢复依赖读取重定向 `Location`，运行器不暴露最终 URL，故不迁移。详见[计划 §4.5](docs/stash-community-migration-plan.md)。
+
+阶段 3-C 还手写迁移了三十五只无共享库的独立脚本：`stash_fetishkitsch.js`（Next.js `__NEXT_DATA__` 解析）与 `stash_williamhiggins.js`（`/api/set/data` + 演员弹窗正则）、`stash_militaryclassified.js`（slug 搜索补全标题）、`stash_vnagirls.js`（32 个 VNA 站点 HTML 场景）、`stash_modelcentroapi.js`（99 个 ModelCentro 站点 `/sapi/` JSON API，含商店产品与站点白名单演员/标签）、`stash_fundorado.js`（49 个 Fundorado 站点视频云 JSON API，含 label/站点片商映射与阿姆斯特丹日期换算）、`stash_amamultimedia.js`（40 个 AMA 站点 release JSON API，含站点层级与跨站规范 URL）、`stash_auntjudys.js`（2 个 AuntJudys 站点 HTML 场景，含模型画廊编号与 `-full` 封面发现）、`stash_got2pee.js`（`got2pee.com` HTML 场景，日期取自相关视频列表的绝对 XPath 遍历）、`stash_peterskingdom.js`（8 个 WordPress 站点 REST 场景，含 Elementor/Bricks 演员与 tooltip 回退），均只声明 `media: url`；`stash_avmoo.js`（3 个同源站点 JSON API）声明 `media: url` 与 `performer: url`（场景番号/导演/演员，演员别名/生日/三围/头像）；`stash_noodledude.js`（`noodledude.io` Astro island props）声明 `media: url` 与 `performer: url`（场景标题/日期/时长/简介/曲目/演员，演员别名/生日/链接/简介/头像）；`stash_milkycat.js`（`milky-cat.com`/`milkycat.com` 商店页，`product_2` 双列表格映射番号/日期/时长/标签、`main_p` 段落过滤与 `<br>` 还原、受控 `HEAD` 封面探测）声明 `media: search/url/fragment`；`stash_babepedia.js`（`babepedia.com` 演员传记表，日期/旗帜国家码/枚举映射/社交链接）声明 `performer: search/url`；`stash_fit18.js`（`fit18.com`/`thicc18.com` 双站点，Fit18 `filters.slug` JSON API 与 Thicc18 GraphQL `FindVideo`/声明式演员页）声明 `media: url` 与 `performer: url`；`stash_animecharactersdatabase.js`（`animecharactersdatabase.com` 角色档案，派生 `NOTABOT` Cookie、左右表格解析与作品名补全搜索）声明 `performer: search/url`；`stash_kbproductions.js`（约 107 个网络站点 Next.js `__NEXT_DATA__`，`content`/`video` 双结构与 `#related` 片段、`studio_map`/`tour_domain`/`demonyms` 内嵌常量）声明 `media: url` 与 `performer: url`；`stash_analvids.js`（`analvids.com`/`pissvids.com`/`bustyworld.com` 声明式场景/演员 XPath，`media.fragment` 接入上游 autocomplete 番号解析）声明 `media: url/fragment` 与 `performer: url`；`stash_milfvr.js`（MilfVR 家族 4 站点，`sceneByName` 的 `csrfst` Cookie 转发与 `suggest.json` 查询映射为 `media.search`、`sceneByQueryFragment` 页面 XPath 映射为 `media.url`）声明 `media: search/url`；`stash_realitylovers.js`（RealityLovers 网络 4 站点 `engine.<domain>/content/` JSON API，静态免责 Cookie 改请求头，场景 URL/搜索/片段与演员映射）声明 `media: search/url/fragment` + `performer: url`；`stash_premiumbukkake.js`（`premiumbukkake.com` 游览/成员/免费三站点，tour 页 XPath 场景抓取 + 免费站 JSON-LD 补齐，`-(first|second)-camera` 免费链接剥离）声明 `media: url`；`stash_nastyclub.js`（Nasty Club 网络 `nastyclub.com` 枢纽与 5 个频道，`/api/feed` CSV 源按频道反查场景，页面回退与 `difflib` 相似度搜索/片段）声明 `media: search/url/fragment`；`stash_marsmedia.js`（Mars Media 网络 11 站点共享 `nats.mygaycash.com` 游览 JSON API，按 `x-nats-cms-area-id` 区分站点，`content/page`/`config`/`sets`/`data-values` 发现场景/图库/演员，旧式 `updates` 链接去前缀后按标题回退搜索，片商追加 `Mars Media` 父级）声明 `media: search/url/fragment` + `gallery: url` + `performer: search/url`；`stash_bellesaplus.js`（`bellesa.co`/`bellesaplus.co` REST 视频 API，仅接受 Bellesa 原创系列，高级视频的 HTTP 402 正文仍含元数据，标签替换/过滤与双公司片商）声明 `media: url`；`stash_cathyscraving.js`（`cathyscraving.com` 会员站点场景页，共享 `cookie_config_schema` 注入 Cookie，标题取自 `/iframe-<n>.html`、日期取自 `Added -` 索引表、演员页名经 28 条映射补全，月度日期与 data-URI 封面省略）声明 `media: url`；`stash_exploitedteens.js`（`exploitedteens.com` 会员站点场景页，整段 Cookie 头经共享 `cookie_config_schema` 注入并校验 `setup1_PSLOGIN`/`eteens`，标题/简介/演员与搜索结果页日期解析，年龄标签与 `Members Only`）声明 `media: url`；`stash_gloryholeswallowmembers.js`（`gloryholeswallow.com`/`cumpsters.com` 会员站点场景页，Cookie 头追加 `warn=true`，`VIP`/`Estimated Date` 标签与评论日期修正、`/tour/` 封面改写、下载文件名公共前缀番号）声明 `media: url`；`stash_tokyohot.js`（`tokyo-hot.com` 公开声明式页与 `my.tokyo-hot.com` 会员页双结构，`media.fragment` 由标题番号搜索 `product/?q=` 后复用 `my.` 页解析，演员逐页补名与头像，封面不作 base64 内嵌）声明 `media: url/fragment`；`stash_pornolab.js`（`pornolab.net` 论坛帖 `div.post-user-message`，以 `span.post-b` 标签锚点复刻 bs4 兄弟节点字段遍历，标题/片商/番号/导演/标签/演员与 `startsWith "Описание"` 简介，先剥离 `sp-wrap`/`post-hr` 片段）声明 `media: url`；`stash_ifeelmyself.js`（`ifeelmyself.com` 声明式 `sceneByURL`/`sceneByName`/`sceneByQueryFragment`/`performerByName` 与 Python `sceneByFragment` 文件号检索合并，封面 URL 改写为 `flash_player` 播放页、`utf8AsCp1252` Windows-1252 标题修复、按 `data-scene-id` 去重搜索、片段按艺人 id 分页依据封面尾部找回场景、演员搜索按 `f/m` 前缀判性别）声明 `media: search/url/fragment` 与 `performer: search`；`stash_fantiajp.js`（`fantia.jp` 帖子页，`requests.Session` Cookie 以首页 `set-cookie` 头重放复刻、`csrf-token` 头注入，`api/v1/posts/<id>` JSON 映射场景与图库，`thumb_micro` 封面、RFC 1123 发布日期、演员头像与片商）声明 `media: url` + `gallery: url`；`stash_aebn.js`（`aebn.com`/`gay.`/`straight.` 与 `mansurfer.tv`，合并声明式 `performerByURL` 与 Python `sceneByURL`，静态 `ageGated` Cookie 改请求头，`movie_page_url` 归一化含 ManSurfer 题材分发、电影页与 `#scene-N`/`#rl_N` 章节解析，演员性别/种族映射与身高体重括注解析）声明 `media: url` + `performer: url`；`stash_redgifs.js`（匿名令牌 JSON API）声明 `media: search/url/fragment` 与 `image: url/fragment`，片段 ID 适配本服务输入字段、无标题时以 GIF ID 显示；`stash_sarj_llc.js`（MetArt Network JSON API，同时接管 `SARJ-LLC-JSON.yml`）声明 `media: search/url` + `gallery: url` + `performer: search/url`；`stash_realjamvr.js`（`realjamvr.com`/`porncornvr.com`，合并 Python `sceneByName` 与声明式场景/图库/演员 XPath）声明 `media: search/url` + `gallery: url` + `performer: url`。详见[计划 §4.6–§4.38](docs/stash-community-migration-plan.md)。
+
+全量迁移的范围、实施阶段与验收标准见 [Stash 社区刮削器迁移计划](docs/stash-community-migration-plan.md)，逐项基线见 [社区规则清单](docs/stash-community-inventory.json)，剩余命令式脚本的依赖与分批见 [命令式脚本迁移审计](docs/stash-script-audit.md)。计划覆盖全部类型；清单中的规则数量不代表已实现的 JS 来源数量。
+
+红果上游会混入关联推荐，脚本只保留标题包含关键词的条目（忽略大小写和空白），仅简介相关的推荐不会算命中。筛选范围为上游当前页；没有标题命中时返回空列表，不额外遍历其他页。详情从官网当前播放/详情页读取 `vid_list`，并以 `episode_cnt`（全剧集数）与 `accessible_episode_cnt`（官网公开集数）标注完整度：官网只公开前若干集预览时，脚本返回可访问的分集并把 `number_of_episodes` 设为全剧集数、在 `warnings` 说明余下分集需在红果短剧 App 查看，不伪造完整目录。
+
+在线可用性取决于站点接口、网络地域、Cookie 与验证状态。默认没有浏览器验证后端；需要浏览器才能访问的来源（如被 Cloudflare 拦截的 `javlibrary`）会在验证页明确失败。可配置外部 `sandbrowser` 服务完成挑战并复用其 Cookie/User-Agent（见[浏览器验证](#浏览器验证cloudflare)）。离线夹具覆盖解析和生命周期，不代表全部来源已通过线上巡检。
 
 ## 使用 TMDB
 
@@ -164,11 +184,40 @@ python3 -c 'import json,pathlib; print(json.dumps({"source":pathlib.Path("script
 | `SCRIPTS_DIR` | `scripts` | 脚本目录，相对当前工作目录 |
 | `SCRIPT_TIMEOUT_MS` | `15000` | 每次执行总时限，100–120000 毫秒；并发队列另等待至多相同时长 |
 | `MAX_CONCURRENCY` | `8` | 全服务最多同时执行的脚本数，1–64 |
+| `SEARCH_MAX_SOURCES` | `100` | 未指定来源的聚合搜索最多并发调用的来源数，1–1024；超过时返回 503，需显式指定 sources 或调高预算 |
 | `ADMIN_TOKEN` | 未设置 | 脚本写入/删除的 Bearer 令牌；未设置时禁用写接口 |
 | `SCRIPT_CONFIG` | `{}` | 按来源 ID 保存的 JSON 配置，例如 `{"bilibili":{"cookie":"..."}}`；不要将真实凭据提交进仓库 |
 | `TMDB_API_KEY` | 未设置 | TMDB v3 API Key，映射到 tmdb 脚本的 config.api_key |
+| `COOKIE_FILE` | 未设置 | 浏览器导出的 Cookie JSON 文件路径；按域名/路径匹配后自动注入请求头，并通过 `cookies_for()` 暴露给脚本 |
+| `SANDBROWSER_URL` | 未设置 | `sandbrowser` 服务地址（如 `http://127.0.0.1:8000`）；与 `SANDBROWSER_SANDBOX` 同时设置后用于 Cloudflare 验证与 CDP 渲染 |
+| `SANDBROWSER_TOKEN` | 未设置 | `sandbrowser` 管理令牌（Bearer），调用 solve / CDP 接口时发送 |
+| `SANDBROWSER_SANDBOX` | 未设置 | 已完成挑战的 `sandbrowser` 沙箱 ID，仅接受字母、数字、`-`、`_` |
+| `CDP_URL` | 未设置 | 直连 CDP WebSocket 地址（`ws://`/`wss://`），优先于 `SANDBROWSER_*`；仅用于渲染，不提供 Cloudflare solve |
+| `CDP_TOKEN` | 未设置 | 直连 CDP 时附加的 Bearer 令牌（可选） |
 
-每次执行使用独立 QuickJS 上下文，64 MiB JS 内存、512 KiB 栈，最多 128 次 HTTP 请求；单请求响应/最终 JSON 上限 8 MiB，单脚本 512 KiB，搜索最多 500 条、详情最多 10000 集。HTTP 仅支持 GET/POST/HEAD 和脚本声明的精确 HTTPS 域名，禁止私网 DNS 结果、非 443 端口和跨域重定向；最多跟随 5 次同源 GET/HEAD 重定向。默认不使用系统代理，响应需为 UTF-8。
+### 浏览器验证（Cloudflare）
+
+被 Cloudflare 拦截的来源可通过外部 [`sandbrowser`](../../sandbrowser) 服务在真实浏览器中完成挑战。启动时设置 `SANDBROWSER_URL`、`SANDBROWSER_TOKEN` 与 `SANDBROWSER_SANDBOX`（并设置 `ADMIN_TOKEN` 以启用管理接口），然后按来源和目标页触发一次 solve：
+
+```sh
+curl -X POST 'http://127.0.0.1:3201/admin/clearance' \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"source":"javlibrary","url":"https://www.javlibrary.com/cn/"}'
+```
+
+`sandbrowser` 返回的 Cookie 与 User-Agent 按目标主机缓存，之后的脚本请求会自动重放这两个头（`cf_clearance` 与 User-Agent 绑定，必须成对使用）；脚本已显式设置的 `Cookie`/`User-Agent` 不会被覆盖。目标 URL 必须是 HTTPS，且主机名需在该来源 `manifest.domains` 中声明，否则拒绝。凭证仅驻留内存，进程重启或 `cf_clearance` 过期（通常约 30 分钟）后需重新调用该接口；solve 最长约 120 秒，独立于 `SCRIPT_TIMEOUT_MS`，故不应在搜索请求内触发。也可手动把 `cookie` 与 `user_agent` 写入 `SCRIPT_CONFIG`（见[脚本配置声明](docs/scripts.md#声明脚本配置)），此时 `http()` 会注入这两个头。
+
+### Cookie 文件
+
+设置 `COOKIE_FILE` 指向浏览器导出的 Cookie JSON（形如 `{"url":"...","cookies":[{"name","value","domain","path","expires","secure",...}],"headers":{"Cookie":"...","User-Agent":"..."}}`）。服务启动时读取一次，按目标 URL 的主机后缀与路径匹配 Cookie，命中后像 `sandbrowser` 凭证一样自动注入 `Cookie` 头（若存在 `User-Agent` 也一并注入），脚本显式设置的请求头优先。脚本还可调用 `@media/core` 的 `cookies_for(url)` 取得匹配的 Cookie 字符串自行拼接（同样受 `manifest.domains` 限制，非 HTTPS 或未声明域名返回 null）。该文件通常包含 `cf_clearance` 等敏感值，默认放在已被 Git 忽略的 `.local/` 目录；修改后需重启服务。
+
+### 浏览器渲染（CDP）
+
+需要 JavaScript 渲染、或必须保留会话状态的页面无法用 `__fetch` 取到可用 HTML，脚本可通过 `@media/core` 的 `browser_http` / `browser_json` 走真实浏览器。浏览器有两种来源：设置 `CDP_URL`（可选 `CDP_TOKEN`）直连 CDP WebSocket；或复用上面的 `SANDBROWSER_URL`+`SANDBROWSER_SANDBOX`，服务先 `POST /sandbox/{id}/cdp/apply` 取得一次性 CDP 票据再连接。`CDP_URL` 优先。每次脚本执行都会新建一个独立浏览器上下文，执行结束时关闭该上下文，因此并发来源之间不会共享 Cookie 或 localStorage。
+
+浏览器调用同样计入每次执行上限：高层 helper 与原始 `cdp()` 合计最多 64 次，单条 CDP 消息上限 16 MiB，页面 HTML 上限 8 MiB、截图上限 4 MiB；连接与读取均受 `SCRIPT_TIMEOUT_MS` 约束。顶层导航 URL 与 `__fetch` 一样必须命中来源 `manifest.domains`（含 `*.` 通配），且仅允许 HTTPS。**信任边界**：域名白名单用于防止笔误，但浏览器内的 DNS 由 Chrome 解析，不受 `__fetch` 的私网 DNS 限制；管理员应只安装可信来源的脚本。管理接口：`GET /admin/browser` 返回 `{backend, version, target_count}`（未配置时 503），`POST /admin/browser/restart` 让 sandbrowser 重启浏览器（直连模式返回 400）。
+
+每次执行使用独立 QuickJS 上下文，64 MiB JS 内存、512 KiB 栈，最多 128 次 HTTP 请求；单请求响应/最终 JSON 上限 8 MiB，单脚本 512 KiB，搜索最多 500 条、详情最多 10000 集。HTTP 仅支持 GET/POST/HEAD 和脚本声明的精确 HTTPS 域名，禁止私网 DNS 结果、非 443 端口和跨域重定向；最多跟随 5 次同源 GET/HEAD 重定向。默认不使用系统代理，响应需为 UTF-8。脚本还可通过 `@media/core` 的 `wasm_run` 调用 WASM：纯 Rust wasmi 解释器执行 WASI preview1 命令模块（`_start`，stdin→stdout），不挂载文件系统、不开放网络，模块 ≤4 MiB、线性内存默认 64 MiB（≤256 MiB）、燃料预算默认 5,000 万（≤5 亿）、stdout/stderr 各 ≤4 MiB，每次执行最多 32 次调用；`base64_encode`/`base64_decode` 负责在 QuickJS 与字节数据之间转换。
 
 ## 验证
 
@@ -178,6 +227,6 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-测试覆盖 18 个脚本的模块契约、搜索/详情回包、分集校验、超时、域名/IP 限制、管理鉴权、失败升级保留旧版、文件热更新与移除、并发聚合和部分失败。本次在线验证结果与限制见[验证记录](docs/validation.md)。
+测试覆盖 20 个脚本的模块契约、搜索/详情回包、分集校验、超时、域名/IP 限制、管理鉴权、失败升级保留旧版、文件热更新与移除、并发聚合和部分失败。本次在线验证结果与限制见[验证记录](docs/validation.md)。
 
 运行机制参考 `/Users/mayfair/Documents/other/findrss` 的独立上下文与宿主能力模式；适配脚本来源及许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
