@@ -549,6 +549,501 @@ async fn aggregate_search_sorts_by_name_then_weight_and_preserves_explicit_sourc
     }
 }
 
+fn custom_source(id: &str, extra: &str, body: &str) -> String {
+    format!(
+        "export const manifest={{id:{id:?},name:'Fixture',version:'1',category:'video',domains:['example.com']{extra}}}; {body}"
+    )
+}
+
+fn setup_with_budget(budget: usize) -> (TempDir, Arc<AppState>, Router) {
+    let directory = TempDir::new().unwrap();
+    let state = Arc::new(
+        AppState::new(
+            directory.path().into(),
+            Duration::from_secs(2),
+            8,
+            Some("test-token".into()),
+            json!({}),
+        )
+        .unwrap()
+        .with_source_budget(budget),
+    );
+    let router = router(state.clone());
+    (directory, state, router)
+}
+
+fn setup_with_browser(
+    settings: crate::browser::BrowserSettings,
+) -> (TempDir, Arc<AppState>, Router) {
+    let directory = TempDir::new().unwrap();
+    let state = Arc::new(
+        AppState::new(
+            directory.path().into(),
+            Duration::from_secs(2),
+            8,
+            Some("test-token".into()),
+            json!({}),
+        )
+        .unwrap()
+        .with_browser(Some(Arc::new(settings))),
+    );
+    let router = router(state.clone());
+    (directory, state, router)
+}
+
+/// One-shot HTTP server that answers the first request with `body` and returns
+/// the request it received, so tests can assert the sandbrowser restart call.
+fn spawn_json_server(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = String::new();
+        let mut buffer = [0u8; 1024];
+        loop {
+            let read = stream.read(&mut buffer).unwrap();
+            if read == 0 {
+                break;
+            }
+            request.push_str(&String::from_utf8_lossy(&buffer[..read]));
+            if request.contains("\r\n\r\n") {
+                break;
+            }
+        }
+        stream.write_all(response.as_bytes()).unwrap();
+        request
+    });
+    (format!("http://{addr}"), handle)
+}
+
+#[tokio::test]
+async fn url_only_sources_reject_search_and_resolve_declared_hosts() {
+    let (_directory, state, router) = setup();
+    state
+        .registry
+        .install("regular", source("regular", "1", "video", ITEM))
+        .unwrap();
+    state
+        .registry
+        .install(
+            "urlonly",
+            custom_source(
+                "urlonly",
+                ",capabilities:{media:['url']}",
+                "export async function url(ctx){return {id:ctx.url,media_type:'movie',title:'Url only',homepage:ctx.url}}",
+            ),
+        )
+        .unwrap();
+    // The aggregate search must not invoke a source that cannot search.
+    let response = request(&router, "GET", "/search?keyword=hello", None, Value::Null).await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.1["data"]["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(response.1["data"]["sources"][0]["source"], "regular");
+    for uri in [
+        "/search?keyword=hello&sources=urlonly",
+        "/details?source=urlonly&id=1",
+    ] {
+        let response = request(&router, "GET", uri, None, Value::Null).await;
+        assert_eq!(response.0, StatusCode::BAD_REQUEST, "{uri}");
+        assert!(
+            response.1["msg"]
+                .as_str()
+                .unwrap()
+                .contains("does not support")
+        );
+    }
+    let response = request(
+        &router,
+        "GET",
+        "/details/url?source=urlonly&url=https%3A%2F%2Fexample.com%2Fv%2F1",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.1["data"]["title"], "Url only");
+    for uri in [
+        "/details/url?source=urlonly&url=https%3A%2F%2Fevil.test%2Fv%2F1",
+        "/details/url?source=urlonly&url=http%3A%2F%2Fexample.com%2Fv%2F1",
+        "/details/url?source=regular&url=https%3A%2F%2Fexample.com%2Fv%2F1",
+    ] {
+        assert_eq!(
+            request(&router, "GET", uri, None, Value::Null).await.0,
+            StatusCode::BAD_REQUEST,
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn fragment_sources_receive_structured_input_and_require_a_capability() {
+    let (_directory, state, router) = setup();
+    state
+        .registry
+        .install(
+            "frag",
+            custom_source(
+                "frag",
+                ",capabilities:{media:['fragment']}",
+                "export async function fragment(ctx){const key=String(ctx.catalog_number||ctx.title);return {id:key,media_type:'movie',title:ctx.title||'Fragment',homepage:'https://example.com/f/'+encodeURIComponent(key)}}",
+            ),
+        )
+        .unwrap();
+    state
+        .registry
+        .install("regular", source("regular", "1", "video", ITEM))
+        .unwrap();
+    let response = request(
+        &router,
+        "POST",
+        "/fragment",
+        None,
+        json!({"source":"frag","catalog_number":"ABP-1"}),
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.1["data"]["id"], "ABP-1");
+    assert_eq!(response.1["data"]["title"], "Fragment");
+    for body in [
+        json!({"source":"frag"}),
+        json!({"source":"regular","title":"Title"}),
+        json!({"source":"frag","title":"  "}),
+    ] {
+        let response = request(&router, "POST", "/fragment", None, body).await;
+        assert_eq!(response.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn default_disabled_sources_stay_out_of_aggregate_search_but_remain_explicit() {
+    let (_directory, state, router) = setup();
+    state
+        .registry
+        .install("regular", source("regular", "1", "video", ITEM))
+        .unwrap();
+    state
+        .registry
+        .install(
+            "new",
+            custom_source("new", ",default_enabled:false", &format!("export async function search(ctx){{{ITEM}}} export async function details(ctx){{return {{id:ctx.id,media_type:'movie',title:'D',homepage:'https://example.com/1'}}}}")),
+        )
+        .unwrap();
+    let response = request(&router, "GET", "/search?keyword=hello", None, Value::Null).await;
+    assert_eq!(response.1["data"]["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(response.1["data"]["sources"][0]["source"], "regular");
+    let response = request(
+        &router,
+        "GET",
+        "/search?keyword=hello&sources=new",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.1["data"]["sources"][0]["source"], "new");
+}
+
+#[tokio::test]
+async fn aggregate_source_budget_requires_an_explicit_selection() {
+    let (_directory, state, router) = setup_with_budget(1);
+    for id in ["one", "two"] {
+        state
+            .registry
+            .install(id, source(id, "1", "video", ITEM))
+            .unwrap();
+    }
+    let response = request(&router, "GET", "/search?keyword=hello", None, Value::Null).await;
+    assert_eq!(response.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        response.1["msg"]
+            .as_str()
+            .unwrap()
+            .contains("SEARCH_MAX_SOURCES")
+    );
+    let response = request(
+        &router,
+        "GET",
+        "/search?keyword=hello&sources=one,two",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.1["data"]["sources"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn capability_declarations_are_validated_and_legacy_sources_expose_defaults() {
+    let (_directory, state, router) = setup();
+    state
+        .registry
+        .install("regular", source("regular", "1", "video", ITEM))
+        .unwrap();
+    let response = request(&router, "GET", "/scripts", None, Value::Null).await;
+    let manifest = &response.1["data"]["list"][0];
+    assert_eq!(manifest["default_enabled"], true);
+    assert_eq!(
+        manifest["capabilities"]["media"],
+        json!(["search", "details"])
+    );
+    for extra in [
+        ",capabilities:{media:['search','unknown']}",
+        ",capabilities:{bogus:['search']}",
+        ",capabilities:{media:['search','search']}",
+        ",capabilities:{}",
+    ] {
+        let id = format!("bad{}", extra.len());
+        let script = custom_source(
+            &id,
+            extra,
+            "export function search(){return []} export function details(){} export function url(){} export function fragment(){}",
+        );
+        assert!(state.registry.install(&id, script).is_err(), "{extra}");
+    }
+}
+
+#[tokio::test]
+async fn browser_admin_routes_require_a_token_and_a_configured_browser() {
+    let (_directory, _state, router) = setup();
+    for uri in [
+        "/admin/browser",
+        "/api/v1/admin/browser",
+        "/admin/browser/restart",
+        "/api/v1/admin/browser/restart",
+    ] {
+        let method = if uri.ends_with("restart") {
+            "POST"
+        } else {
+            "GET"
+        };
+        let response = request(&router, method, uri, None, Value::Null).await;
+        assert_eq!(response.0, StatusCode::UNAUTHORIZED, "{uri}");
+        let response = request(&router, method, uri, Some("test-token"), Value::Null).await;
+        assert_eq!(response.0, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        assert!(
+            response.1["msg"].as_str().unwrap().contains("CDP_URL"),
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn browser_restart_rejects_direct_backends_and_calls_sandbrowser() {
+    let direct = crate::browser::BrowserSettings::settings(
+        None,
+        Some("ws://127.0.0.1:9/devtools/browser/x"),
+        None,
+        Duration::from_secs(2),
+    )
+    .unwrap()
+    .unwrap();
+    let (directory, _state, router) = setup_with_browser(direct);
+    let response = request(
+        &router,
+        "POST",
+        "/admin/browser/restart",
+        Some("test-token"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::BAD_REQUEST);
+    assert!(response.1["msg"].as_str().unwrap().contains("sandbrowser"));
+    drop(directory);
+
+    let (base, handle) = spawn_json_server(r#"{"code":0,"data":{"restarted":true}}"#);
+    let sandbrowser = crate::browser::BrowserSettings::settings(
+        Some((base.as_str(), "secret", "sb_test")),
+        None,
+        None,
+        Duration::from_secs(2),
+    )
+    .unwrap()
+    .unwrap();
+    let (_directory, _state, router) = setup_with_browser(sandbrowser);
+    let response = request(
+        &router,
+        "POST",
+        "/admin/browser/restart",
+        Some("test-token"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(
+        response.1["data"],
+        json!({"code":0,"data":{"restarted":true}})
+    );
+    let received = handle.join().unwrap();
+    assert!(
+        received.starts_with("POST /sandbox/sb_test/browser/restart"),
+        "{received}"
+    );
+    assert!(received.contains("Bearer secret"), "{received}");
+}
+
+#[tokio::test]
+async fn non_media_resources_route_to_their_own_models_and_capabilities() {
+    let (_directory, state, router) = setup();
+    let script = r#"export const manifest={id:'actor',name:'Actor',version:'1',category:'adult',domains:['example.com'],capabilities:{media:['search','details'],performer:['search','details','url','fragment'],gallery:['details','url','fragment'],image:['details','url','fragment']}};
+    export function search(ctx){return [{id:'m1',media_type:'movie',title:'Media',homepage:'https://example.com/m/1'}]}
+    export function details(ctx){return {id:ctx.id,media_type:'movie',title:'Media',homepage:'https://example.com/m/1'}}
+    export function performer_search(ctx){return [{id:'p1',name:ctx.keyword,urls:['https://example.com/p/1']}]}
+    export function performer_details(ctx){return {id:ctx.id,name:'Performer',urls:['https://example.com/p/'+ctx.id]}}
+    export function performer_url(ctx){return {id:'p2',name:'Url Performer',urls:[ctx.url]}}
+    export function performer_fragment(ctx){return {id:'p3',name:'Fragment Performer'}}
+    export function gallery_details(ctx){return {id:ctx.id,title:'Gallery',homepage:'https://example.com/g/'+ctx.id}}
+    export function gallery_url(ctx){return {id:'g2',title:'Gallery Url',homepage:ctx.url}}
+    export function gallery_fragment(ctx){return {id:'g3',title:'Gallery Fragment'}}
+    export function image_details(ctx){return {id:ctx.id,title:'Image',homepage:'https://example.com/i/'+ctx.id,catalog_number:'IMG-'+ctx.id}}
+    export function image_url(ctx){return {id:'i2',title:'Image Url',homepage:ctx.url}}
+    export function image_fragment(ctx){return {id:'i3',title:'Image Fragment'}}"#;
+    state.registry.install("actor", script.to_string()).unwrap();
+    state
+        .registry
+        .install("mediaonly", source("mediaonly", "1", "video", ITEM))
+        .unwrap();
+
+    // The actor source is adult, so it only joins the aggregate when requested.
+    let response = request(&router, "GET", "/search?keyword=hello", None, Value::Null).await;
+    assert_eq!(response.0, StatusCode::OK);
+    let sources: Vec<_> = response.1["data"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|source| source["source"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(sources, vec!["mediaonly"]);
+    assert_eq!(response.1["data"]["results"][0]["media_type"], "movie");
+    let response = request(
+        &router,
+        "GET",
+        "/search?keyword=hello&include_adult=true",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.1["data"]["sources"].as_array().unwrap().len(), 2);
+
+    let response = request(
+        &router,
+        "GET",
+        "/performer/search?keyword=Jane&include_adult=true",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.1["data"]["results"][0]["name"], "Jane");
+    assert_eq!(response.1["data"]["results"][0]["source"], "actor");
+    assert_eq!(response.1["data"]["results"][0]["adult"], true);
+    assert_eq!(response.1["data"]["sources"].as_array().unwrap().len(), 1);
+
+    let response = request(
+        &router,
+        "GET",
+        "/performer/details?source=actor&id=p1",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.1["data"]["name"], "Performer");
+    let response = request(
+        &router,
+        "GET",
+        "/performer/details/url?source=actor&url=https%3A%2F%2Fexample.com%2Fp%2F9",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.1["data"]["name"], "Url Performer");
+    let response = request(
+        &router,
+        "POST",
+        "/performer/fragment",
+        None,
+        json!({"source":"actor","catalog_number":"X-1"}),
+    )
+    .await;
+    assert_eq!(response.1["data"]["id"], "p3");
+
+    let response = request(
+        &router,
+        "GET",
+        "/gallery/details?source=actor&id=g1",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.1["data"]["title"], "Gallery");
+    assert_eq!(response.1["data"]["performers"], json!([]));
+    let response = request(
+        &router,
+        "GET",
+        "/gallery/details/url?source=actor&url=https%3A%2F%2Fexample.com%2Fg%2F9",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.1["data"]["title"], "Gallery Url");
+    let response = request(
+        &router,
+        "POST",
+        "/gallery/fragment",
+        None,
+        json!({"source":"actor","title":"Set"}),
+    )
+    .await;
+    assert_eq!(response.1["data"]["id"], "g3");
+
+    let response = request(
+        &router,
+        "GET",
+        "/image/details?source=actor&id=i1",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.1["data"]["catalog_number"], "IMG-i1");
+    let response = request(
+        &router,
+        "GET",
+        "/image/details/url?source=actor&url=https%3A%2F%2Fexample.com%2Fi%2F9",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.1["data"]["title"], "Image Url");
+    let response = request(
+        &router,
+        "POST",
+        "/image/fragment",
+        None,
+        json!({"source":"actor","catalog_number":"I-1"}),
+    )
+    .await;
+    assert_eq!(response.1["data"]["id"], "i3");
+
+    for uri in [
+        "/performer/search?keyword=x&sources=mediaonly",
+        "/performer/details?source=mediaonly&id=1",
+    ] {
+        let response = request(&router, "GET", uri, None, Value::Null).await;
+        assert_eq!(response.0, StatusCode::BAD_REQUEST, "{uri}");
+        assert!(
+            response.1["msg"]
+                .as_str()
+                .unwrap()
+                .contains("does not support")
+        );
+    }
+}
+
 #[tokio::test]
 async fn weights_default_to_fifty_and_hot_updates_reorder_equal_matches() {
     let (_directory, state, router) = setup();

@@ -1,0 +1,11 @@
+{
+  "TitleEn": "Sample Title",
+  "Title": "サンプルタイトル",
+  "DescEn": "  A sample description.  ",
+  "Desc": "",
+  "Release": "2024-01-15",
+  "ThumbHigh": "https:///images.example/1.jpg",
+  "ActressesEn": ["Sample Performer"],
+  "UCNAMEEn": ["Sample Tag", "Second Tag"],
+  "MovieID": "012345_01"
+}

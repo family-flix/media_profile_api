@@ -9,7 +9,9 @@ fn manifest() -> Manifest {
         category: "adult".into(),
         domains: vec!["example.com".into()],
         weight: 50,
+        default_enabled: true,
         config_schema: None,
+        capabilities: None,
     }
 }
 
@@ -133,6 +135,85 @@ fn rejects_duplicate_episodes_wrong_seasons_and_impossible_counts() {
     let mut invalid = input;
     invalid["seasons"][0]["episode_count"] = json!(0);
     assert!(normalize(invalid, "details", &manifest()).is_err());
+}
+
+fn performer() -> Value {
+    json!({
+        "id":"p1","name":"Jane Doe","urls":["https://example.com/p/jane"],
+        "image":"https://example.com/jane.jpg","gender":"Transgender Female",
+        "aliases":["JD"],"birth_date":"1990-02-28","height":170
+    })
+}
+
+#[test]
+fn performer_models_inject_identity_normalize_gender_and_validate_fields() {
+    let output =
+        normalize_resource("performer", "search", json!([performer()]), &manifest()).unwrap();
+    assert_eq!(output[0]["source"], "fixture");
+    assert_eq!(output[0]["adult"], true);
+    assert_eq!(output[0]["gender"], "transgender_female");
+    assert_eq!(output[0]["height"], 170);
+    assert_eq!(output[0]["disambiguation"], Value::Null);
+    let output = normalize_resource("performer", "details", performer(), &manifest()).unwrap();
+    assert_eq!(output["name"], "Jane Doe");
+    assert_eq!(output["aliases"], json!(["JD"]));
+    assert_eq!(output["warnings"], json!([]));
+    for (field, bad_value) in [
+        ("name", json!("")),
+        ("id", json!(1)),
+        ("urls", json!(["not a url"])),
+        ("image", json!("javascript:alert(1)")),
+        ("gender", json!("alien")),
+        ("birth_date", json!("1990-13-01")),
+        ("height", json!(301)),
+    ] {
+        let mut input = performer();
+        input[field] = bad_value;
+        assert!(
+            normalize_resource("performer", "search", json!([input]), &manifest()).is_err(),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn gallery_and_image_models_preserve_relations_ratings_and_access_status() {
+    let gallery = json!({
+        "id":"g1","title":"Set","homepage":"https://example.com/g/1",
+        "image":"https://example.com/g/1.jpg","date":"2024-05-01","rating":8.5,
+        "studio":"Studio","tags":["Tag"],"performer_ids":["p1"],
+        "performers":[{"id":"p1","name":"Jane Doe","image":null},{"name":"Unlinked"}]
+    });
+    let output = normalize_resource("gallery", "url", gallery, &manifest()).unwrap();
+    assert_eq!(output["source"], "fixture");
+    assert_eq!(output["adult"], true);
+    assert_eq!(output["rating"], 8.5);
+    assert_eq!(output["performer_ids"], json!(["p1"]));
+    assert_eq!(output["performers"][0]["id"], "p1");
+    assert_eq!(output["performers"][1]["name"], "Unlinked");
+    let image = json!({
+        "id":"i1","catalog_number":"IMG-1","title":"Shot",
+        "image":"https://example.com/i/1.jpg","performer_ids":["p1"]
+    });
+    let output = normalize_resource("image", "details", image.clone(), &manifest()).unwrap();
+    assert_eq!(output["catalog_number"], "IMG-1");
+    assert_eq!(output["performers"], json!([]));
+    assert!(normalize_resource("gallery", "search", json!([]), &manifest()).is_err());
+    assert!(normalize_resource("image", "search", json!([]), &manifest()).is_err());
+    for (resource, bad) in [
+        ("gallery", json!({"id":"g1","performers":[{"image":null}]})),
+        (
+            "gallery",
+            json!({"id":"g1","performers":[{"name":"ok","image":"javascript:alert(1)"}]}),
+        ),
+        ("image", json!({"id":"i1","catalog_number":"bad\ncode"})),
+        ("image", json!({"id":"i1","rating":11})),
+    ] {
+        assert!(
+            normalize_resource(resource, "details", bad, &manifest()).is_err(),
+            "{resource}"
+        );
+    }
 }
 
 #[test]

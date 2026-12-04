@@ -1,21 +1,98 @@
 use super::*;
 use std::{cell::RefCell, fs};
 
+mod browser_cdp;
 mod configuration;
+mod douban;
 mod javdb;
+mod javlibrary;
 mod search_not_found;
+mod stash_aebn;
+mod stash_altwolia;
+mod stash_amamultimedia;
+mod stash_analvids;
+mod stash_animecharactersdatabase;
+mod stash_auntjudys;
+mod stash_avmoo;
+mod stash_aylo;
+mod stash_babepedia;
+mod stash_batch;
+mod stash_bellesaplus;
+mod stash_browser_cdp;
+mod stash_cathyscraving;
+mod stash_converted;
+mod stash_declarative_batch2;
+mod stash_declarative_batch3;
+mod stash_declarative_batch4;
+mod stash_dmm_doujin;
+mod stash_exploitedteens;
+mod stash_fakku;
+mod stash_faknetworks;
+mod stash_fantiajp;
+mod stash_fit18;
+mod stash_fundorado;
+mod stash_gloryholeswallowmembers;
+mod stash_got2pee;
+mod stash_html_standalone;
+mod stash_ifeelmyself;
+mod stash_iwantclips_cdp;
+mod stash_kbproductions;
+mod stash_ladyboygold;
+mod stash_marsmedia;
+mod stash_milfvr;
+mod stash_milkycat;
+mod stash_modelcentroapi;
+mod stash_nastyclub;
+mod stash_noodledude;
+mod stash_peterskingdom;
+mod stash_pornolab;
+mod stash_premiumbukkake;
+mod stash_realitylovers;
+mod stash_realjamvr;
+mod stash_redgifs;
+mod stash_sarj_llc;
+mod stash_standalone;
+mod stash_tokyohot;
+mod stash_xpath;
+mod stash_xslist;
 mod tmdb;
+mod wasm_bridge;
+mod xpath_bridge;
 
 type Mock = Box<dyn FnMut(&str, &FetchOptions) -> Result<Value>>;
-thread_local! { static FETCH: RefCell<Option<Mock>> = RefCell::new(None); }
+type BrowserMock = Box<dyn FnMut(&str, &str) -> Result<Value>>;
+type CdpMock = Box<dyn FnMut(&str, &str, &str) -> Result<Value>>;
+thread_local! {
+    static FETCH: RefCell<Option<Mock>> = RefCell::new(None);
+    static BROWSER: RefCell<Option<BrowserMock>> = RefCell::new(None);
+    static CDP: RefCell<Option<CdpMock>> = RefCell::new(None);
+}
 
 pub(super) fn mock_fetch(url: &str, options: &FetchOptions) -> Option<Result<Value>> {
     FETCH.with(|mock| mock.borrow_mut().as_mut().map(|fetch| fetch(url, options)))
 }
 
+pub(super) fn mock_browser(operation: &str, args: &str) -> Option<Result<Value>> {
+    BROWSER.with(|mock| {
+        mock.borrow_mut()
+            .as_mut()
+            .map(|browser| browser(operation, args))
+    })
+}
+
+pub(super) fn mock_cdp(method: &str, params: &str, session: &str) -> Option<Result<Value>> {
+    CDP.with(|mock| {
+        mock.borrow_mut()
+            .as_mut()
+            .map(|cdp| cdp(method, params, session))
+    })
+}
+
 fn script(id: &str) -> Script {
     let source = fs::read_to_string(format!("scripts/{id}.js")).unwrap();
-    let manifest = inspect(&source, Duration::from_millis(500)).unwrap();
+    // Match the run budget: batch tests load many scripts concurrently, and a
+    // tighter inspect limit flakes under CPU contention without catching bugs.
+    let manifest = inspect(&source, Duration::from_secs(2)).unwrap();
     manifest.validate(id).unwrap();
     Script { manifest, source }
 }
@@ -32,6 +109,48 @@ fn fixture_run(
     result
 }
 
+/// Run a bundled script whose page fetches go through the browser bridge. The
+/// mock receives the browser operation (`open`, `source`, …) and its raw JSON
+/// arguments; a raw CDP mock can be installed separately.
+fn fixture_browser_run(
+    id: &str,
+    operation: &str,
+    input: Value,
+    browser: impl FnMut(&str, &str) -> Result<Value> + 'static,
+) -> Result<Value> {
+    set_browser_mock(Some(Box::new(browser)));
+    let result = run(&script(id), operation, input, Duration::from_secs(2));
+    set_browser_mock(None);
+    set_cdp_mock(None);
+    result
+}
+
+/// Run a bundled script that talks to both the plain HTTP bridge (JSON catalogue)
+/// and the browser bridge (rendered pages).
+fn fixture_fetch_browser_run(
+    id: &str,
+    operation: &str,
+    input: Value,
+    fetch: impl FnMut(&str, &FetchOptions) -> Result<Value> + 'static,
+    browser: impl FnMut(&str, &str) -> Result<Value> + 'static,
+) -> Result<Value> {
+    FETCH.with(|mock| *mock.borrow_mut() = Some(Box::new(fetch)));
+    set_browser_mock(Some(Box::new(browser)));
+    let result = run(&script(id), operation, input, Duration::from_secs(2));
+    FETCH.with(|mock| *mock.borrow_mut() = None);
+    set_browser_mock(None);
+    set_cdp_mock(None);
+    result
+}
+
+fn set_browser_mock(mock: Option<BrowserMock>) {
+    BROWSER.with(|slot| *slot.borrow_mut() = mock);
+}
+
+fn set_cdp_mock(mock: Option<CdpMock>) {
+    CDP.with(|slot| *slot.borrow_mut() = mock);
+}
+
 fn response(value: Value) -> Value {
     json!({"text":if let Some(text) = value.as_str() {text.into()} else {value.to_string()}, "headers":[]})
 }
@@ -41,7 +160,7 @@ fn all_bundled_modules_compile_and_validate() {
     let registry = crate::registry::Registry::new(PathBuf::from("scripts")).unwrap();
     let snapshot = registry.snapshot().unwrap();
     assert!(snapshot.errors.is_empty(), "{:?}", snapshot.errors);
-    assert_eq!(snapshot.scripts.len(), 18);
+    assert_eq!(snapshot.scripts.len(), 628);
     for script in &snapshot.scripts {
         let expected = match script.manifest.id.as_str() {
             "tmdb" => 100,
@@ -56,7 +175,7 @@ fn all_bundled_modules_compile_and_validate() {
             .iter()
             .filter(|s| s.manifest.category == "adult")
             .count(),
-        11
+        618
     );
 }
 
@@ -103,6 +222,11 @@ fn host_restricts_urls_and_public_addresses() {
         assert!(checked_url(url, &domains).is_err(), "{url}");
     }
     assert!(checked_url("https://example.com/media", &domains).is_ok());
+    let wildcard = vec!["*.algolia.net".to_string()];
+    assert!(checked_url("https://abc-dsn.algolia.net/1/indexes/x/query", &wildcard).is_ok());
+    // A wildcard never matches the bare suffix or a look-alike host.
+    assert!(checked_url("https://algolia.net/", &wildcard).is_err());
+    assert!(checked_url("https://evil-algolia.net/", &wildcard).is_err());
     for ip in [
         "127.0.0.1",
         "10.0.0.1",
@@ -132,6 +256,8 @@ fn upstream_request_errors_do_not_expose_query_credentials() {
         r#"{"headers":{"X-Test":"\n"}}"#,
         &["api.themoviedb.org".into()],
         Instant::now() + Duration::from_secs(1),
+        None,
+        None,
     )
     .unwrap_err();
     let message = format!("{error:#}");
@@ -172,6 +298,62 @@ fn hongguo_search_and_details_parse_router_json_without_evaluating_it() {
     assert_eq!(result["seasons"][0]["episodes"][1]["id"], "v1_sample_102");
     assert_eq!(result["name"], "测试 } 短剧");
     assert_eq!(result["number_of_episodes"], Value::Null);
+}
+
+#[test]
+fn hongguo_details_reports_preview_limit_from_episode_counts() {
+    let result = fixture_run(
+        "hongguo",
+        "details",
+        json!({"id":"7688352674999176254"}),
+        |_, _| {
+            let data = json!({"loaderData":{"player_(series_id)/page":{"isSuccess":true,"seriesDetail":{
+                "series_id":"7688352674999176254",
+                "series_name":"预览短剧",
+                "series_cover":"https://images.example/c.jpg",
+                "vid_list":["v1_AAAAAAAAAAAA","v1_BBBBBBBBBBBB"],
+                "episode_cnt":"39",
+                "accessible_episode_cnt":"2",
+                "series_episode_info":{"episode_cnt":39,"episode_total_cnt":39},
+                "tags":["都市","逆袭"]
+            }}}});
+            Ok(response(json!(format!(
+                "<script>window._ROUTER_DATA = {data};</script>"
+            ))))
+        },
+    )
+    .unwrap();
+    let episodes = result["seasons"][0]["episodes"].as_array().unwrap();
+    assert_eq!(episodes.len(), 2);
+    assert_eq!(episodes[0]["id"], "v1_AAAAAAAAAAAA");
+    assert_eq!(episodes[1]["episode_number"], 2);
+    assert_eq!(result["number_of_episodes"], 39);
+    assert_eq!(result["seasons"][0]["episode_count"], 2);
+    let warnings = result["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].as_str().unwrap().contains("2 集"));
+    assert!(warnings[0].as_str().unwrap().contains("39"));
+}
+
+#[test]
+fn hongguo_details_without_truncation_has_no_warning() {
+    let result = fixture_run(
+        "hongguo",
+        "details",
+        json!({"id":"7688352674999176254"}),
+        |_, _| {
+            let data = json!({"loaderData":{"detail_page":{"isSuccess":true,"seriesDetail":{
+                "series_id":"7688352674999176254","series_name":"短剧",
+                "vid_list":["v1_AAAAAAAAAAAA","v1_BBBBBBBBBBBB"],"episode_cnt":2
+            }}}});
+            Ok(response(json!(format!(
+                "<script>window._ROUTER_DATA = {data};</script>"
+            ))))
+        },
+    )
+    .unwrap();
+    assert_eq!(result["number_of_episodes"], 2);
+    assert_eq!(result["warnings"], json!([]));
 }
 
 #[test]
@@ -439,4 +621,109 @@ fn upstream_errors_and_markup_changes_are_not_empty_successes() {
     )
     .unwrap();
     assert_eq!(result, json!([]));
+}
+
+#[test]
+fn clearance_credentials_are_replayed_on_fetch() {
+    use crate::clearance::{ClearanceCookie, ClearanceStore, Credentials};
+    let source = r#"import { http } from "@media/core";
+export const manifest={id:'fixture',name:'Fixture',version:'1',category:'video',domains:['example.com']};
+export function search(){return [];}
+export async function details(){const text=await http({}, 'https://example.com/movie/1'); return {id:'1',media_type:'movie',title:text,homepage:'https://example.com/movie/1'};}"#;
+    let script = Script {
+        manifest: inspect(source, Duration::from_secs(2)).unwrap(),
+        source: source.into(),
+    };
+    let store = Arc::new(ClearanceStore::new("http://127.0.0.1:8000", "", "sandbox-1").unwrap());
+    store.seed(
+        &Url::parse("https://example.com/").unwrap(),
+        Credentials {
+            host: String::new(),
+            user_agent: "Browser/9.0".into(),
+            cookies: vec![ClearanceCookie {
+                name: "cf_clearance".into(),
+                value: "token".into(),
+                domain: ".example.com".into(),
+                path: "/".into(),
+                secure: true,
+                expires: 0.0,
+            }],
+        },
+    );
+    FETCH.with(|mock| {
+        *mock.borrow_mut() = Some(Box::new(|_, options| {
+            assert_eq!(
+                options.headers.get("Cookie").map(String::as_str),
+                Some("cf_clearance=token")
+            );
+            assert_eq!(
+                options.headers.get("User-Agent").map(String::as_str),
+                Some("Browser/9.0")
+            );
+            Ok(response(json!("Sample")))
+        }))
+    });
+    let result = run_with_context(
+        &script,
+        "details",
+        json!({}),
+        Duration::from_secs(2),
+        Some(store),
+        None,
+        None,
+    );
+    FETCH.with(|mock| *mock.borrow_mut() = None);
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn cookie_file_is_replayed_and_exposed_to_scripts() {
+    let source = r#"import { http, cookies_for } from "@media/core";
+export const manifest={id:'fixture',name:'Fixture',version:'1',category:'video',domains:['www.javlibrary.com']};
+export function search(){return [];}
+export async function details(){await http({}, 'https://www.javlibrary.com/cn/vl_searchbyid.php'); const header=cookies_for('https://www.javlibrary.com/cn/')||'none'; return {id:'1',media_type:'movie',title:header,homepage:'https://www.javlibrary.com/cn/1.html'};}"#;
+    let script = Script {
+        manifest: inspect(source, Duration::from_secs(2)).unwrap(),
+        source: source.into(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cookies.json");
+    std::fs::write(
+        &path,
+        r#"{"url":"https://www.javlibrary.com/cn/","cookies":[
+            {"name":"dm","value":"javlibrary","domain":".javlibrary.com","path":"/","expires":0,"secure":false},
+            {"name":"timezone","value":"0","domain":"www.javlibrary.com","path":"/","expires":0},
+            {"name":"cf_clearance","value":"token","domain":".javlibrary.com","path":"/","expires":0,"secure":true}
+        ],"headers":{"User-Agent":"Browser/9.0"}}"#,
+    )
+    .unwrap();
+    let jar = Arc::new(crate::clearance::CookieJar::load(&path).unwrap());
+    FETCH.with(|mock| {
+        *mock.borrow_mut() = Some(Box::new(|_, options| {
+            assert_eq!(
+                options.headers.get("Cookie").map(String::as_str),
+                Some("dm=javlibrary; timezone=0; cf_clearance=token")
+            );
+            assert_eq!(
+                options.headers.get("User-Agent").map(String::as_str),
+                Some("Browser/9.0")
+            );
+            Ok(response(json!("Sample")))
+        }))
+    });
+    let result = run_with_context(
+        &script,
+        "details",
+        json!({}),
+        Duration::from_secs(2),
+        None,
+        Some(jar),
+        None,
+    );
+    FETCH.with(|mock| *mock.borrow_mut() = None);
+    let result = result.unwrap();
+    assert_eq!(
+        result["title"],
+        "dm=javlibrary; timezone=0; cf_clearance=token"
+    );
 }
