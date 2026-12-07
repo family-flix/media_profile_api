@@ -52,7 +52,7 @@ npm run validate --prefix tools/openapi
 npm test --prefix tools/openapi
 ```
 
-校验器检查标准规范、JSON/YAML 一致性、41 个业务操作的路由覆盖、别名一致性、管理鉴权声明及 Rust 模型序列化字段。生成后的文件提交进仓库；正常 `cargo build` 不需要 Node。
+校验器检查标准规范、JSON/YAML 一致性、43 个业务操作的路由覆盖、别名一致性、管理鉴权声明及 Rust 模型序列化字段。生成后的文件提交进仓库；正常 `cargo build` 不需要 Node。
 
 ## 搜索与详情
 
@@ -73,7 +73,7 @@ curl --get 'http://127.0.0.1:3201/details' \
 curl 'http://127.0.0.1:3201/scripts'
 ```
 
-`/api/v1/search`、`/api/v1/details` 是同一接口的别名。`keyword` 也接受 `q`；搜索来源也接受 `source` / `platform`；详情来源也接受 `platform`。
+`/api/search`、`/api/v1/search` 是 `/search` 的别名；`/api/details`、`/api/v1/details` 是 `/details` 的别名，均使用 GET。参数和响应保持一致：`keyword` 也接受 `q`；搜索来源也接受 `source` / `platform`；详情来源也接受 `platform`。
 
 **实时搜索（WebSocket）：** `GET /ws/search`（别名 `/api/v1/ws/search`）接受与 `/search` 完全相同的查询参数（`keyword`、`page`、`sources`、`include_adult`），在升级前完成参数与来源校验，校验失败按普通 HTTP 错误返回。连接建立后，每个来源完成即推送一条 JSON 文本帧 `{"type":"source", source, version, weight, elapsed_ms, count, error, results}`；全部完成后推送一条 `{"type":"done", page, returned_results, results, sources, script_errors, all_failed}` 并关闭连接。`done.results` 的排序规则、`sources` 与 `script_errors` 结构与同步 `/search` 一致。示例：`curl --no-buffer --header 'Connection: Upgrade' --header 'Upgrade: websocket' --header 'Sec-WebSocket-Key: ...' --header 'Sec-WebSocket-Version: 13' 'http://127.0.0.1:3201/ws/search?keyword=三体'`。
 

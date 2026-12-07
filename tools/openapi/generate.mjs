@@ -185,6 +185,10 @@ add("/admin/clearance", "post", { operationId: "refreshClearance", tags: ["浏�
 add("/admin/browser", "get", { operationId: "getBrowserInfo", tags: ["浏览器管理"], summary: "查询 CDP 浏览器信息", description: "需 ADMIN_TOKEN；连接真实 CDP 端点读取版本及页面数量。", security: admin_security, responses: { 200: response("浏览器信息。", "BrowserInfoResponse"), ...errors([401, 500, 502, 503]) } });
 add("/admin/browser/restart", "post", { operationId: "restartBrowser", tags: ["浏览器管理"], summary: "重启 sandbox 浏览器", description: "需 ADMIN_TOKEN；仅 sandbrowser 后端支持，直连 CDP 返回 400。会中断该实例的页面操作。无需 JSON 请求体。", security: admin_security, responses: { 200: response("sandbox 的原始重启结果。", "BrowserRestartResponse"), ...errors([400, 401, 500, 502, 503]) } });
 
+for (const [path, operation_id] of [["/search", "searchMediaApi"], ["/details", "getMediaDetailsApi"]]) {
+  paths[`/api${path}`] = { get: { ...paths[path].get, operationId: operation_id, "x-alias-of": path } };
+}
+
 const version = /\[package\][\s\S]*?\nversion\s*=\s*"([^"]+)"/.exec(readFileSync(new URL("Cargo.toml", root), "utf8"))[1];
 const api = {
   openapi: "3.0.3",

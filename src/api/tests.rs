@@ -57,6 +57,66 @@ const ITEM: &str =
     "return [{id:'1',media_type:'movie',title:ctx.keyword,homepage:'https://example.com/1'}]";
 
 #[tokio::test]
+async fn api_search_and_details_aliases_share_existing_handlers() {
+    let (_directory, state, app) = setup();
+    state
+        .registry
+        .install("fixture", source("fixture", "1", "video", ITEM))
+        .unwrap();
+    let search = request(
+        &app,
+        "GET",
+        "/search?keyword=Alias&sources=fixture",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(search.0, StatusCode::OK);
+    for prefix in ["/api", "/api/v1"] {
+        let alias = request(
+            &app,
+            "GET",
+            &format!("{prefix}/search?q=Alias&platform=fixture"),
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(alias.0, StatusCode::OK);
+        assert_eq!(alias.1["data"]["results"], search.1["data"]["results"]);
+        assert_eq!(alias.1["data"]["results"][0]["title"], "Alias");
+        let invalid = request(
+            &app,
+            "GET",
+            &format!("{prefix}/search?keyword="),
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+    }
+    let details = request(
+        &app,
+        "GET",
+        "/details?source=fixture&id=1",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(details.0, StatusCode::OK);
+    for prefix in ["/api", "/api/v1"] {
+        let alias = request(
+            &app,
+            "GET",
+            &format!("{prefix}/details?platform=fixture&id=1"),
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(alias, details);
+    }
+}
+
+#[tokio::test]
 async fn openapi_documents_and_local_swagger_assets_are_public_and_allowlisted() {
     let (_directory, _state, app) = setup();
     let (_, contract) = request(&app, "GET", "/openapi.json", None, Value::Null).await;

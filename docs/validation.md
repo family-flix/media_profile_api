@@ -1254,3 +1254,9 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - `tools/openapi/generate.mjs` 生成 JSON/YAML，标准校验器验证规范及相互一致性，并检查路由/方法覆盖、别名、鉴权及 20 个 Rust 结构体的序列化字段。Node 测试检查 Swagger 配置；Rust 测试检查公开文档、资源类型、重定向与非白名单路径 404。
 - Rust 416 项、前端/运行时 Node 83 项、Swagger 配置 1 项、OpenAPI 校验、构建、格式、diff 与 Clippy（`-D warnings`）通过。
 - 重启本机服务后，HTTP 检查 JSON、YAML 和 Swagger UI 三个入口均为 200，在线规范与已校验产物一致。未打开或自动化浏览器；界面及 Execute 操作由用户手动验证。
+
+## 搜索与详情的 /api 别名（2026-12-07）
+
+- 新增 `GET /api/search` 与 `GET /api/details`，复用原有搜索、详情处理函数，参数别名、校验和响应保持一致；现有 `/search`、`/details` 及 `/api/v1` 路径继续可用。
+- OpenAPI JSON/YAML 与 README 同步更新，规范现覆盖 43 个业务操作；文档校验扩展到所有 `x-alias-of` 声明。
+- 新增别名契约测试，使用本地合成脚本核对搜索结果、详情完整响应、`q`/`platform` 参数及空搜索词 400，不调用真实上游或浏览器。该测试、规范校验、构建、格式与 diff 检查通过。
