@@ -1239,3 +1239,10 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - 全量 Rust 415 项、Node 82 项、`cargo fmt --check`、Clippy（`-D warnings`）、`git diff --check` 通过。Cargo 使用临时 CARGO_HOME 与 sparse registry 配置避开编辑器的共享缓存锁；项目依赖和锁文件未修改。
 - 只读取了 sandbox OpenAPI 和 browser-go 的 CDP/求解代码；真实页面导航、挑战求解和交互由用户手动验证。
 - 后续将 `OuterBrowser.navigate()` 的默认 `flaresolverr` 改为 `1`，JS 与宿主均应用默认值，显式传 `0` 仍关闭求解。本机 `.env` 将脚本超时配置为 120000 毫秒并重启服务。5 项 OuterBrowser 模拟测试、83 项 Node 测试、构建、格式与 diff 检查通过。
+
+## JAVLibrary 改为 sandbox 原会话取页（2026-12-05）
+
+- `javlibrary` 升级为 1.5.0：搜索和详情通过 `OuterBrowser.navigate()`（默认 `flaresolverr:1`）导航求解，再调用 `content()` 读取页面渲染后的 HTML。browser-go 内容接口优先使用 CDP 的 `DOM.getDocument` / `DOM.getOuterHTML`。移除普通 HTTP 403 后求解 Cookie 并重试 HTTP 的路径，以及已不使用的脚本 Cookie 配置声明。
+- 保留列表、精确番号跳转、详情及空搜索解析；增加空 HTML、验证页、错误 tab / 并发导航导致 URL 不匹配的明确错误。
+- 5 项来源测试改用本机模拟 sandbox HTTP 服务，验证 navigate → content 顺序、默认求解参数、读取 live DOM 而非求解响应 HTML、搜索跳转和错误分支。普通 fetch 安装拒绝调用的 mock；共享成人来源契约测试同步覆盖浏览器取页。
+- 本机只读查询 sandbox 实例列表后，将运行实例接入被 Git 忽略的 `.env` 并重启服务。全量 Rust 415 项、Node 83 项、格式、diff 与 Clippy（`-D warnings`）检查通过；真实搜索和浏览器交互由用户在前端手动验证。

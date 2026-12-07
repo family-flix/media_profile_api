@@ -1,7 +1,7 @@
 // Selectors adapted from findrss-scripts/rss/javlibrary.js (MIT; see THIRD_PARTY_NOTICES.md).
-import { absolute, attribute, browser_solve, check_page, clean, field, html_source, http, item, select } from "@media/core";
+import { OuterBrowser, absolute, attribute, check_page, clean, field, html_source, item, select } from "@media/core";
 
-export const manifest = {"id": "javlibrary", "name": "JAVLibrary", "version": "1.4.0", "category": "adult", "domains": ["www.javlibrary.com"]};
+export const manifest = {"id": "javlibrary", "name": "JAVLibrary", "version": "1.5.0", "category": "adult", "domains": ["www.javlibrary.com"]};
 
 const ORIGIN = "https://www.javlibrary.com";
 const SEARCH_BASE = "https://www.javlibrary.com/cn/";
@@ -9,54 +9,22 @@ const CARDS = ".videothumblist .video, .videotextlist .video";
 const ID_PATTERN = /^\/cn\/(?:[A-Za-z0-9_-]+\.html|\?v=[A-Za-z0-9_-]+)$/;
 const EMPTY_PATTERN = /no (?:videos|results|matching)|nothing found|没有(?:找到|相关|影片|视频)|沒有(?:找到|相關|影片|視頻)|搜索结果为空/i;
 
-// Build a single Cookie header from the CDP cookie objects returned by
-// `browser_cookies()`, skipping nameless entries and later duplicates.
-function cookie_header(cookies) {
-  const seen = new Set();
-  const parts = [];
-  for (const cookie of cookies || []) {
-    const name = String(cookie?.name ?? "").trim();
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    parts.push(name + "=" + String(cookie?.value ?? ""));
+// Navigate and solve in the sandbox's persistent browser. Its content endpoint
+// reads the rendered DOM through CDP, preserving the session that solved the
+// challenge rather than replaying clearance cookies through a different client.
+const browser = new OuterBrowser();
+async function fetch_page(_ctx, url, options = {}) {
+  const navigation = browser.navigate(url);
+  const page = browser.content();
+  if (typeof page?.content !== "string" || !page.content.trim()) {
+    throw new Error("sandbox browser returned no page HTML");
   }
-  return parts.join("; ");
-}
-
-// Solve the page's Cloudflare challenge through the browser bridge and read the
-// resulting cookies plus User-Agent. `cf_clearance` is bound to the UA that
-// solved the challenge, so both must be replayed together. With the sandbrowser
-// backend this uses its built-in solver; a bare CDP browser cannot pass an
-// interactive challenge on its own.
-function browser_session(url) {
-  const solution = browser_solve(url);
-  const user_agent = typeof solution?.user_agent === "string" ? solution.user_agent : "";
-  const cookies = Array.isArray(solution?.cookies) ? solution.cookies : [];
-  return { cookie: cookie_header(cookies), user_agent };
-}
-
-// Fetch a javlibrary page. If the plain HTTP request is rejected (Cloudflare
-// answers 403), warm up a browser session for fresh cookies and retry once with
-// those cookies and the matching User-Agent.
-async function fetch_page(ctx, url, options = {}) {
-  try {
-    return await http(ctx, url, options);
-  } catch (error) {
-    if (!/HTTP 403/.test(String(error))) throw error;
-    let session;
-    try {
-      session = await browser_session(url);
-    } catch {
-      // No browser bridge configured, or the challenge could not be solved:
-      // surface the original 403 rather than a confusing secondary error.
-      throw error;
-    }
-    const headers = { ...(options.headers || {}) };
-    const present = Object.keys(headers).map(name => name.toLowerCase());
-    if (session.cookie && !present.includes("cookie")) headers.Cookie = session.cookie;
-    if (session.user_agent && !present.includes("user-agent")) headers["User-Agent"] = session.user_agent;
-    return await http(ctx, url, { ...options, headers });
+  // Avoid parsing another tab or a page changed by a concurrent navigation.
+  const final_url = navigation.url;
+  if (!page.url?.startsWith(ORIGIN + "/") || page.url.split("#")[0] !== final_url?.split("#")[0]) {
+    throw new Error("sandbox browser content does not match the navigated page; retry the request");
   }
+  return options.include_headers ? { text: page.content, url: page.url, title: page.title } : page.content;
 }
 
 // Parse one listing card into a summary. Mirrors html_source's card reader but
@@ -123,5 +91,3 @@ export async function search(ctx) {
 }
 
 export const details = ctx => source.details(ctx);
-
-export { cookie_config_schema as config_schema } from "@media/core";

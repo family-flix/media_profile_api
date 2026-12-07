@@ -536,15 +536,24 @@ fn every_adult_adapter_searches_and_fetches_details_with_shared_schema() {
     for fixture in fixtures.as_array().unwrap() {
         let id = fixture["source"].as_str().unwrap();
         let html = fixture["html"].clone();
-        let result = fixture_run(
-            id,
-            "search",
-            json!({"keyword":"ABP-123","page":1}),
-            move |url, _| {
-                assert!(url.contains("ABP-123"), "search keyword was not forwarded");
-                Ok(response(html.clone()))
-            },
-        )
+        let result = if id == "javlibrary" {
+            javlibrary::fixture_page_run(
+                "search",
+                json!({"keyword":"ABP-123","page":1}),
+                "https://www.javlibrary.com/cn/vl_searchbyid.php?keyword=ABP-123&page=1",
+                html.as_str().unwrap(),
+            )
+        } else {
+            fixture_run(
+                id,
+                "search",
+                json!({"keyword":"ABP-123","page":1}),
+                move |url, _| {
+                    assert!(url.contains("ABP-123"), "search keyword was not forwarded");
+                    Ok(response(html.clone()))
+                },
+            )
+        }
         .unwrap_or_else(|e| panic!("{id}: {e:#}"));
         assert_eq!(result.as_array().unwrap().len(), 1, "{id}");
         assert_eq!(result[0]["source"], id);
@@ -558,10 +567,21 @@ fn every_adult_adapter_searches_and_fetches_details_with_shared_schema() {
         let homepage = result[0]["homepage"].clone();
         let media_type = result[0]["media_type"].clone();
         let expected_url = homepage.as_str().unwrap().to_owned();
-        let result = fixture_run(id, "details", json!({"id":media_id}), move |url,_| {
-            assert_eq!(url, expected_url);
-            Ok(response(json!(r#"<html><meta property="og:title" content="Sample movie"><meta property="og:image" content="https://images.example/1.jpg"><meta name="description" content="Sample description"><h1>Sample movie</h1><div class="cast"><a>Sample performer</a></div><script type="application/ld+json">{"@type":"VideoObject","name":"Sample movie","uploadDate":"2026-01-01"}</script></html>"#)))
-        }).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        let detail_html = r#"<html><meta property="og:title" content="Sample movie"><meta property="og:image" content="https://images.example/1.jpg"><meta name="description" content="Sample description"><h1>Sample movie</h1><div class="cast"><a>Sample performer</a></div><script type="application/ld+json">{"@type":"VideoObject","name":"Sample movie","uploadDate":"2026-01-01"}</script></html>"#;
+        let result = if id == "javlibrary" {
+            javlibrary::fixture_page_run(
+                "details",
+                json!({"id":media_id}),
+                &expected_url,
+                detail_html,
+            )
+        } else {
+            fixture_run(id, "details", json!({"id":media_id}), move |url, _| {
+                assert_eq!(url, expected_url);
+                Ok(response(json!(detail_html)))
+            })
+        }
+        .unwrap_or_else(|e| panic!("{id}: {e:#}"));
         assert_eq!(result["id"], media_id);
         assert_eq!(result["homepage"], homepage);
         assert_eq!(result["media_type"], media_type);

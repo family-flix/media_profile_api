@@ -134,7 +134,7 @@ Eporner 和 Pornhub 的网页搜索会用 HTTP 404 表示无匹配。脚本仅�
 
 红果上游会混入关联推荐，脚本只保留标题包含关键词的条目（忽略大小写和空白），仅简介相关的推荐不会算命中。筛选范围为上游当前页；没有标题命中时返回空列表，不额外遍历其他页。详情从官网当前播放/详情页读取 `vid_list`，并以 `episode_cnt`（全剧集数）与 `accessible_episode_cnt`（官网公开集数）标注完整度：官网只公开前若干集预览时，脚本返回可访问的分集并把 `number_of_episodes` 设为全剧集数、在 `warnings` 说明余下分集需在红果短剧 App 查看，不伪造完整目录。
 
-在线可用性取决于站点接口、网络地域、Cookie 与验证状态。默认没有浏览器验证后端；需要浏览器才能访问的来源（如被 Cloudflare 拦截的 `javlibrary`）会在验证页明确失败。可配置外部 `sandbrowser` 服务完成挑战并复用其 Cookie/User-Agent（见[浏览器验证](#浏览器验证cloudflare)）。离线夹具覆盖解析和生命周期，不代表全部来源已通过线上巡检。
+在线可用性取决于站点接口、网络地域、Cookie 与验证状态。`javlibrary` 的搜索和详情使用 `OuterBrowser` 在 sandbox 原会话中导航求解，再通过 sandbox 内容接口读取渲染后的 DOM（browser-go 优先用 CDP 取内容）；需要配置 `SANDBROWSER_URL`、`SANDBROWSER_TOKEN`、`SANDBROWSER_SANDBOX`，并设置 `SCRIPT_TIMEOUT_MS=120000`。脚本不会再通过普通 HTTP 重放 Cookie；未配置或浏览器求解失败时报告实际错误。其他来源的 HTTP Cookie 复用见[浏览器验证](#浏览器验证cloudflare)。离线夹具覆盖解析和生命周期，不代表全部来源已通过线上巡检。
 
 ## 使用 TMDB
 
