@@ -888,6 +888,62 @@ async fn browser_restart_rejects_direct_backends_and_calls_sandbrowser() {
 }
 
 #[tokio::test]
+async fn outer_browser_reaches_scripts_independently_of_direct_cdp() {
+    let (base, handle) = spawn_json_server(
+        r#"{"code":0,"data":{"url":"https://example.com/","title":"Sandbox page","content":"<h1>Sandbox page</h1>"}}"#,
+    );
+    let directory = TempDir::new().unwrap();
+    let direct = crate::browser::BrowserSettings::settings(
+        None,
+        Some("ws://127.0.0.1:9/devtools/browser/unused"),
+        None,
+        Duration::from_secs(2),
+    )
+    .unwrap()
+    .unwrap();
+    let state = Arc::new(
+        AppState::new(
+            directory.path().into(),
+            Duration::from_secs(2),
+            8,
+            None,
+            json!({}),
+        )
+        .unwrap()
+        .with_browser(Some(Arc::new(direct)))
+        .with_outer_browser(Some(Arc::new(
+            crate::outer_browser::OuterBrowser::new(&base, "secret", "sb_test").unwrap(),
+        ))),
+    );
+    let script = source(
+        "fixture",
+        "1",
+        "video",
+        "const page=new OuterBrowser().content(); return [{id:'1',media_type:'movie',title:page.title,homepage:page.url}]",
+    );
+    state
+        .registry
+        .install(
+            "fixture",
+            format!("import {{ OuterBrowser }} from '@media/core';\n{script}"),
+        )
+        .unwrap();
+    let response = request(
+        &router(state),
+        "GET",
+        "/search?keyword=test&sources=fixture",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK, "{}", response.1);
+    assert_eq!(response.1["data"]["results"][0]["title"], "Sandbox page");
+    let received = handle.join().unwrap();
+    assert!(received.starts_with("POST /sandbox/sb_test/browser/content"));
+    assert!(received.contains("Bearer secret"));
+}
+
+#[tokio::test]
 async fn non_media_resources_route_to_their_own_models_and_capabilities() {
     let (_directory, state, router) = setup();
     let script = r#"export const manifest={id:'actor',name:'Actor',version:'1',category:'adult',domains:['example.com'],capabilities:{media:['search','details'],performer:['search','details','url','fragment'],gallery:['details','url','fragment'],image:['details','url','fragment']}};

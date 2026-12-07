@@ -30,6 +30,14 @@ const CORE: &str = include_str!("runtime/core.js");
 const CONFIG: &str = include_str!("runtime/config.js");
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
+#[derive(Default)]
+pub struct RunServices {
+    pub clearance: Option<Arc<ClearanceStore>>,
+    pub cookies: Option<Arc<CookieJar>>,
+    pub browser: Option<Arc<BrowserSettings>>,
+    pub outer_browser: Option<Arc<crate::outer_browser::OuterBrowser>>,
+}
+
 /// Maps a declared capability to its module export name.
 pub fn handler_export(resource: &str, operation: &str) -> String {
     match (resource, operation) {
@@ -320,10 +328,14 @@ fn execute(
     source: &str,
     timeout: Duration,
     invocation: Option<(&Manifest, &str, Value)>,
-    clearance: Option<Arc<ClearanceStore>>,
-    cookies: Option<Arc<CookieJar>>,
-    browser: Option<Arc<BrowserSettings>>,
+    services: RunServices,
 ) -> Result<Value> {
+    let RunServices {
+        clearance,
+        cookies,
+        browser,
+        outer_browser,
+    } = services;
     let deadline = Instant::now() + timeout;
     let browser_handle: Arc<Mutex<Option<BrowserState>>> = Arc::new(Mutex::new(None));
     let runtime = Runtime::new()?;
@@ -482,10 +494,24 @@ fn execute(
                     })
                 }),
             )?;
-            // Browser bridge. High-level operations and raw CDP share one budget,
-            // one lazily-connected session per execution, and the same manifest
-            // domain allowlist as `__fetch`. Validation runs before the test mock
-            // so tests can assert undeclared navigations are rejected.
+            // Sandbox HTTP control has its own budget and persistent session.
+            let outer_domains = manifest.domains.clone();
+            let outer_calls = std::cell::Cell::new(0u32);
+            ctx.globals().set(
+                "__outer_browser",
+                Func::from(move |options: String, operation: String, args: String| {
+                    outer_calls.set(outer_calls.get() + 1);
+                    envelope((|| {
+                        ensure!(outer_calls.get() <= crate::outer_browser::MAX_CALLS,
+                            "script exceeded 64 sandbox API operations");
+                        outer_browser.as_ref().context(
+                            "OuterBrowser is not configured; set SANDBROWSER_URL"
+                        )?.call(&options, &operation, &args, &outer_domains, deadline)
+                    })())
+                }),
+            )?;
+            // High-level browser helpers and raw CDP share one budget and one
+            // isolated session per execution. Validation precedes test mocks.
             let browser_calls = std::rc::Rc::new(std::cell::Cell::new(0u32));
             let browser_domains = manifest.domains.clone();
             let browser_handle_ref = browser_handle.clone();
@@ -645,7 +671,7 @@ fn execute(
 
 pub fn inspect(source: &str, timeout: Duration) -> Result<Manifest> {
     let mut manifest: Manifest =
-        serde_json::from_value(execute(source, timeout, None, None, None, None)?)
+        serde_json::from_value(execute(source, timeout, None, RunServices::default())?)
             .context("invalid manifest")?;
     // Expose the legacy default explicitly so clients can inspect supported operations.
     if manifest.capabilities.is_none() {
@@ -656,7 +682,7 @@ pub fn inspect(source: &str, timeout: Duration) -> Result<Manifest> {
 
 #[cfg(test)]
 pub fn run(script: &Script, operation: &str, input: Value, timeout: Duration) -> Result<Value> {
-    run_with_context(script, operation, input, timeout, None, None, None)
+    run_with_context(script, operation, input, timeout, RunServices::default())
 }
 
 pub fn run_with_context(
@@ -664,9 +690,7 @@ pub fn run_with_context(
     operation: &str,
     input: Value,
     timeout: Duration,
-    clearance: Option<Arc<ClearanceStore>>,
-    cookies: Option<Arc<CookieJar>>,
-    browser: Option<Arc<BrowserSettings>>,
+    services: RunServices,
 ) -> Result<Value> {
     let (resource, action) = parse_operation(operation)?;
     ensure!(
@@ -678,9 +702,7 @@ pub fn run_with_context(
         &script.source,
         timeout,
         Some((&script.manifest, operation, input)),
-        clearance,
-        cookies,
-        browser,
+        services,
     )?;
     crate::models::normalize_resource(&resource, &action, output, &script.manifest)
 }

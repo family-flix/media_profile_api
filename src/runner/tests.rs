@@ -6,6 +6,7 @@ mod configuration;
 mod douban;
 mod javdb;
 mod javlibrary;
+mod outer_browser;
 mod search_not_found;
 mod stash_aebn;
 mod stash_altwolia;
@@ -668,9 +669,10 @@ export async function details(){const text=await http({}, 'https://example.com/m
         "details",
         json!({}),
         Duration::from_secs(2),
-        Some(store),
-        None,
-        None,
+        RunServices {
+            clearance: Some(store),
+            ..RunServices::default()
+        },
     );
     FETCH.with(|mock| *mock.borrow_mut() = None);
     assert!(result.is_ok(), "{result:?}");
@@ -716,9 +718,10 @@ export async function details(){await http({}, 'https://www.javlibrary.com/cn/vl
         "details",
         json!({}),
         Duration::from_secs(2),
-        None,
-        Some(jar),
-        None,
+        RunServices {
+            cookies: Some(jar),
+            ..RunServices::default()
+        },
     );
     FETCH.with(|mock| *mock.borrow_mut() = None);
     let result = result.unwrap();

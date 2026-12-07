@@ -189,9 +189,9 @@ python3 -c 'import json,pathlib; print(json.dumps({"source":pathlib.Path("script
 | `SCRIPT_CONFIG` | `{}` | 按来源 ID 保存的 JSON 配置，例如 `{"bilibili":{"cookie":"..."}}`；不要将真实凭据提交进仓库 |
 | `TMDB_API_KEY` | 未设置 | TMDB v3 API Key，映射到 tmdb 脚本的 config.api_key |
 | `COOKIE_FILE` | 未设置 | 浏览器导出的 Cookie JSON 文件路径；按域名/路径匹配后自动注入请求头，并通过 `cookies_for()` 暴露给脚本 |
-| `SANDBROWSER_URL` | 未设置 | `sandbrowser` 服务地址（如 `http://127.0.0.1:8000`）；与 `SANDBROWSER_SANDBOX` 同时设置后用于 Cloudflare 验证与 CDP 渲染 |
-| `SANDBROWSER_TOKEN` | 未设置 | `sandbrowser` 管理令牌（Bearer），调用 solve / CDP 接口时发送 |
-| `SANDBROWSER_SANDBOX` | 未设置 | 已完成挑战的 `sandbrowser` 沙箱 ID，仅接受字母、数字、`-`、`_` |
+| `SANDBROWSER_URL` | 未设置 | sandbox API 地址（如 `http://127.0.0.1:8000`），用于所有脚本的 `OuterBrowser`；与 `SANDBROWSER_SANDBOX` 同时设置后也用于 Cloudflare 验证与 CDP 渲染 |
+| `SANDBROWSER_TOKEN` | 未设置 | sandbox 管理令牌（Bearer），由宿主调用管理 API / CDP 时发送，不传给脚本 |
+| `SANDBROWSER_SANDBOX` | 未设置 | 默认 sandbox ID，仅接受字母、数字、`-`、`_`；`OuterBrowser` 实例可指定其他 ID |
 | `CDP_URL` | 未设置 | 直连 CDP WebSocket 地址（`ws://`/`wss://`），优先于 `SANDBROWSER_*`；仅用于渲染，不提供 Cloudflare solve |
 | `CDP_TOKEN` | 未设置 | 直连 CDP 时附加的 Bearer 令牌（可选） |
 
@@ -210,6 +210,24 @@ curl -X POST 'http://127.0.0.1:3201/admin/clearance' \
 ### Cookie 文件
 
 设置 `COOKIE_FILE` 指向浏览器导出的 Cookie JSON（形如 `{"url":"...","cookies":[{"name","value","domain","path","expires","secure",...}],"headers":{"Cookie":"...","User-Agent":"..."}}`）。服务启动时读取一次，按目标 URL 的主机后缀与路径匹配 Cookie，命中后像 `sandbrowser` 凭证一样自动注入 `Cookie` 头（若存在 `User-Agent` 也一并注入），脚本显式设置的请求头优先。脚本还可调用 `@media/core` 的 `cookies_for(url)` 取得匹配的 Cookie 字符串自行拼接（同样受 `manifest.domains` 限制，非 HTTPS 或未声明域名返回 null）。该文件通常包含 `cf_clearance` 等敏感值，默认放在已被 Git 忽略的 `.local/` 目录；修改后需重启服务。
+
+### Sandbox 页面导航（OuterBrowser）
+
+所有脚本都可从 `@media/core` 导入 `OuterBrowser`，通过 sandbox OpenAPI 操作现有浏览器会话。配置 `SANDBROWSER_URL`、可选 `SANDBROWSER_TOKEN` 和默认 `SANDBROWSER_SANDBOX` 后：
+
+```js
+import { OuterBrowser } from "@media/core";
+
+const browser = new OuterBrowser(); // 使用服务端 hostname 和默认 sandbox ID
+// 也可显式传入配置的 hostname 与实例 ID：
+// new OuterBrowser({ hostname: "http://127.0.0.1:8000", sandbox: "sb_example" });
+browser.navigate("https://example.com/"); // 默认 flaresolverr: 1
+const page = browser.content(); // { url, title, content }，content 是渲染后的 HTML
+```
+
+此通道直接使用 HTTP `browser/navigate`、`browser/content` 等接口，与上游 `http()` / `json()` 请求及 CDP helper 分别计数；不会自动向 fetch 注入求解结果。Cookie、页面与登录状态留在 sandbox 中，脚本结束后保留；同一 sandbox 的并发导航可能互相影响，需要由调用方串行使用或选择不同实例。导航仅支持声明域名的 HTTP(S) URL（可指定端口），普通导航还支持 `about:blank`。普通导航返回不代表加载完成，需通过 `content()` 检查页面状态。
+
+`navigate(url)` 默认使用 `flaresolverr: 1` 在原会话内求解挑战；显式传 `{flaresolverr: 0}` 可关闭求解，打开 `about:blank` 时也需传 `0`。`solve(url)` 提供直接求解。调用受 `SCRIPT_TIMEOUT_MS` 约束，并为 HTTP 返回预留 15 秒；默认 15 秒脚本预算不足以求解，需调高，例如 `SCRIPT_TIMEOUT_MS=120000`，未指定的 `max_timeout_ms` 将按剩余预算缩短。截图、输入、诊断及实例查询等方法见[脚本开发说明](docs/scripts.md#sandbox-http-控制outerbrowser)。服务接口文档位于 sandbox hostname 下的 `/docs/`、`/openapi.json` 和 `/openapi.yaml`。
 
 ### 浏览器渲染（CDP）
 

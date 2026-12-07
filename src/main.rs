@@ -3,6 +3,7 @@ mod browser;
 mod clearance;
 mod config;
 mod models;
+mod outer_browser;
 mod registry;
 mod runner;
 mod wasm;
@@ -63,6 +64,17 @@ async fn main() -> Result<()> {
     let sandbrowser_token = setting("SANDBROWSER_TOKEN").unwrap_or_default();
     let cdp_url = setting("CDP_URL");
     let cdp_token = setting("CDP_TOKEN");
+    let outer_browser = sandbrowser_url
+        .as_deref()
+        .filter(|url| !url.trim().is_empty())
+        .map(|url| {
+            outer_browser::OuterBrowser::new(
+                url,
+                &sandbrowser_token,
+                sandbrowser_sandbox.as_deref().unwrap_or_default(),
+            )
+        })
+        .transpose()?;
     let browser = browser::BrowserSettings::settings(
         sandbrowser_url
             .as_deref()
@@ -84,7 +96,8 @@ async fn main() -> Result<()> {
         .with_source_budget(source_budget)
         .with_clearance(clearance)
         .with_cookies(cookies)
-        .with_browser(browser.map(Arc::new)),
+        .with_browser(browser.map(Arc::new))
+        .with_outer_browser(outer_browser.map(Arc::new)),
     );
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}"))
         .await

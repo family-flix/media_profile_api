@@ -132,6 +132,29 @@ export function cookies_for(url) {
   return unwrap(__cookies(String(url))) ?? null;
 }
 
+// HTTP control plane for the persistent sandbox browser. The host owns the
+// configured hostname and management token; no upstream fetch or CDP is used.
+export class OuterBrowser {
+  constructor(options = {}) {
+    if (typeof options === "string") options = { hostname: options };
+    this.hostname = options.hostname ?? "";
+    this.sandbox = options.sandbox ?? "";
+  }
+  call(operation, args = {}) {
+    return unwrap(__outer_browser(JSON.stringify({ hostname: this.hostname, sandbox: this.sandbox }), operation, JSON.stringify(args)));
+  }
+  health() { return this.call("health"); }
+  list_sandboxes() { return this.call("list_sandboxes"); }
+  get_sandbox() { return this.call("get_sandbox"); }
+  navigate(url, options = {}) { return this.call("navigate", { flaresolverr: 1, ...options, url }); }
+  solve(url, options = {}) { return this.call("solve", { ...options, url }); }
+  content(options = {}) { return this.call("content", options); }
+  screenshot(options = {}) { return this.call("screenshot", options); }
+  actions(actions, options = {}) { return this.call("actions", { ...options, actions }); }
+  diagnose() { return this.call("diagnose"); }
+  cdp_ticket(options = {}) { return this.call("cdp_ticket", options); }
+}
+
 // Browser helpers backed by a real CDP browser (`SANDBROWSER_*` or `CDP_URL`).
 // They are registered for every script by the HTTP API; calling them without a
 // configured browser raises the host error instead of silently falling back to

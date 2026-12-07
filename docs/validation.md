@@ -1230,3 +1230,12 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - `src/api/tests.rs` 2 项：管理路由需令牌与已配置浏览器（401/503）、restart 拒绝直连（400）并以本地 mock 端点校验 sandbrowser POST 路径与 Bearer。
 - Node `src/runtime/core.test.mjs` 覆盖 `browser_http` 头/config 合并与 `cdp` 透传。
 - 全量：Rust 403 项、Node 82 项、`cargo fmt --check`、Clippy（`-D warnings`）通过。未在 CI 中运行真实浏览器；本机 sandbrowser 仅作手工冒烟。其余 30 条 `useSurf` 规则仍待阶段 4 后续批次。
+
+## Sandbox OpenAPI 客户端 OuterBrowser（2026-12-05）
+
+- 新增 `src/outer_browser.rs` 与 `@media/core` 的 `OuterBrowser` 类，所有脚本可调用独立的 sandbox HTTP 控制通道。使用 `SANDBROWSER_URL`、可选管理令牌和默认实例 ID，支持健康检查、实例查询、导航、原会话求解、内容、截图、动作、诊断与 CDP 票据。
+- 持久会话和调用预算独立于 fetch / CDP。脚本指定的 hostname 需匹配宿主配置；导航检查声明域名，按 OpenAPI 允许 HTTP(S)、自定义端口及普通导航的 `about:blank`。求解为 HTTP 返回预留 15 秒；响应解包检查 HTTP 状态、业务 code 与动作 ok。
+- 新增 5 项测试：模拟 HTTP 服务验证方法/路径/请求体/Bearer、失败响应与空列表、配置/导航/预算校验、求解超时与结果，以及 API 调度到脚本（同时配置直连 CDP 时仍走 sandbox HTTP）。模拟服务器未连接任何真实浏览器。
+- 全量 Rust 415 项、Node 82 项、`cargo fmt --check`、Clippy（`-D warnings`）、`git diff --check` 通过。Cargo 使用临时 CARGO_HOME 与 sparse registry 配置避开编辑器的共享缓存锁；项目依赖和锁文件未修改。
+- 只读取了 sandbox OpenAPI 和 browser-go 的 CDP/求解代码；真实页面导航、挑战求解和交互由用户手动验证。
+- 后续将 `OuterBrowser.navigate()` 的默认 `flaresolverr` 改为 `1`，JS 与宿主均应用默认值，显式传 `0` 仍关闭求解。本机 `.env` 将脚本超时配置为 120000 毫秒并重启服务。5 项 OuterBrowser 模拟测试、83 项 Node 测试、构建、格式与 diff 检查通过。

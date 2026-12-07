@@ -155,6 +155,7 @@ export const manifest = {
 | `wasm_run(module,input?,options?)` | 在受限 WASI 沙箱中执行 base64 编码的 WASM 命令模块（默认入口 `_start`），返回 `{stdout,stderr,stdout_len,stderr_len,exit_code,fuel_left}` |
 | `base64_encode(value)` / `base64_decode(text)` | UTF-8 字符串、数字数组或 `Uint8Array` 与 base64 互转（QuickJS 无 `TextEncoder`/`atob`） |
 | `cookies_for(url)` | 返回 `COOKIE_FILE` 中与 URL 域名/路径匹配的 Cookie 字符串（格式同 `Cookie` 头），未配置、无匹配或 URL 非 HTTPS 且不在 `manifest.domains` 内时返回 `null` |
+| `OuterBrowser` | sandbox OpenAPI 客户端，操作现有会话，提供导航、求解、内容、截图、输入、诊断及实例查询；见下文 |
 | `browser_http(ctx,url,options)` | 与 `http` 同形，但在真实浏览器中渲染取页；`options` 额外支持 `wait_ms`（导航后固定等待）、`wait_for`（等待 CSS 选择器出现）、`cookies`（`Cookie` 头字符串，转为 CDP Cookie）与 `user_agent`（UA override）；未配置浏览器时报错，不回退 `http` |
 | `browser_json(ctx,url,options)` | 浏览器取页后解析 JSON |
 | `browser_open(url,options)` | 打开页面并返回 `{url,title}`；同样支持 `wait_ms`/`wait_for` |
@@ -173,6 +174,43 @@ HTTP options 支持 `method`、字符串 `body`、字符串键值 `headers`、`t
 `xpath` / `xpath_text` 只实现 Stash `scrapeXPath` 规则实际用到的 XPath 1.0 子集：child/descendant/descendant-or-self/self/parent/ancestor/ancestor-or-self/following-sibling/preceding-sibling/following/preceding/attribute 轴，`name`/`*`/`text()`/`node()`/`comment()` 节点测试，位置与布尔谓词，`$变量`，以及 `contains`/`starts-with`/`ends-with`/`normalize-space`/`not`/`concat`/`last`/`position`/`count`/`number`/`string`/`string-length`/`translate`/`substring`/`substring-before`/`substring-after` 等函数。表达式、结果节点数和文档节点数都有上限。未支持的轴、函数、修饰符或语法会抛出带说明的错误，不会静默返回空结果；需要超出该子集的解析时，应在脚本中改用 CSS `select` 或显式报错。
 
 `Result`、`RSSScript`、`utils`、`context`、`from_result`、`from_feed` 用于适配参考库的分集解析器，不是整个 FindRSS RSS 运行时；不能直接安装未经改造的 RSS 脚本。`from_feed` 将参考脚本倒序的分集还原为上游集序并放入季结构，将目录错误映射到 `warnings`。`tv_details` 只描述已经加载的来源专辑，不推断整个系列的季数和总集数；这些数量只有上游明确给出时才能提供。业务逻辑和状态由脚本维护；如以后添加 HTML View，只负责渲染，并为每个节点声明有意义的 `data-n`。
+
+## Sandbox HTTP 控制（OuterBrowser）
+
+所有脚本均可 `import { OuterBrowser } from "@media/core"`。构造实例可放在模块顶层，实际调用在导出的处理函数内完成。宿主配置 `SANDBROWSER_URL` 与可选 `SANDBROWSER_TOKEN`；不配置时调用明确报错。`new OuterBrowser()` 使用默认 `SANDBROWSER_SANDBOX`；`new OuterBrowser({hostname, sandbox})` 可以显式指定配置的 API hostname 和实际实例 ID。也可 `new OuterBrowser("http://127.0.0.1:8000")`，沿用默认 ID。hostname 可带 HTTP(S) 协议或为 `host:port`（默认 HTTP），必须与服务端配置一致；管理令牌始终留在宿主。
+
+| 实例方法 | OpenAPI 路径（相对于配置的 hostname） | 返回值 |
+| --- | --- | --- |
+| `health()` | `GET /healthz` | `{status:"ok"}` |
+| `list_sandboxes()` | `GET /sandbox` | 实例数组；响应省略 data 时返回 `[]` |
+| `get_sandbox()` | `GET /sandbox/{id}` | 实例信息 |
+| `navigate(url, options?)` | `POST /sandbox/{id}/browser/navigate` | `{url,flaresolverr,solution?}`；options 支持整数 `flaresolverr:0\|1`（默认 `1`）、`max_timeout_ms` |
+| `solve(url, options?)` | `POST /sandbox/{id}/browser/solve` | `{url,status,user_agent,cookies,request_headers,response_headers,html}` |
+| `content(options?)` | `POST /sandbox/{id}/browser/content` | `{url,title,content}`，支持 `target_id` |
+| `screenshot(options?)` | `POST /sandbox/{id}/browser/screenshot` | `{type,format,media_type,metadata,data_base64}`；支持 type、format、quality、target_id |
+| `actions(actions, options?)` | `POST /sandbox/{id}/browser/actions` | `{ok,executed,screenshot_after,errors}`；`ok:false` 抛错；支持 continue_on_error、screenshot_after |
+| `diagnose()` | `GET /sandbox/{id}/browser/diagnose` | 运行时诊断对象 |
+| `cdp_ticket(options?)` | `POST /sandbox/{id}/cdp/apply` | CDP 票据、WebSocket URL 等；仅签发票据，支持 mode、ttl_sec |
+
+方法同步返回已解包的 `data`（加 `await` 也可）。HTTP 非 2xx、业务 code 非 0、JSON 非法或缺少数据均抛错。每次脚本执行最多 64 次 sandbox API 调用，请求体 ≤512 KiB，响应 ≤8 MiB，全部受脚本总时限约束。此预算与 fetch / CDP 独立；不会自动重试或回退到其他通道。API hostname 不需要加入 `manifest.domains`，导航目标域名需要声明，支持 HTTP(S) 及自定义端口；`about:blank` 仅限普通导航。
+
+```js
+import { OuterBrowser } from "@media/core";
+export const manifest = {
+  id: "sandbox_example", name: "Sandbox 示例", version: "1", category: "video",
+  domains: ["example.com"], capabilities: { media: ["url"] },
+};
+export function url(ctx) {
+  const browser = new OuterBrowser();
+  const navigation = browser.navigate(ctx.url); // 默认 flaresolverr: 1
+  const title = browser.content().title;
+  return { id: ctx.url, media_type: "video", title, homepage: navigation.url };
+}
+```
+
+上例需要将 `SCRIPT_TIMEOUT_MS` 调高，例如 120000。`navigate()` 默认开启求解，传 `{flaresolverr: 0}` 可关闭；打开 `about:blank` 必须显式传 `0`。求解预算 `max_timeout_ms` 必须为 1000–180000 且比脚本剩余时间少至少 15000 毫秒；未提供时自动按剩余时间计算，上限 120000。普通导航仅表示操作已发送，读取 HTML 时需自行检查是否已加载到业务目标。`actions()` 的坐标采用包含工具栏的原始窗口截图坐标；`screenshot_after` 不返回图像，需要单独截图。
+
+实例复用 sandbox 原有浏览器会话，页面与 Cookie 在脚本结束后仍保留，同一 sandbox 的并发操作需要调用方协调。此封装不会把求解凭证写入 fetch 的缓存。现有 `browser_*` / `cdp()` 则建立隔离上下文，不会自动继承原窗口的求解状态。`cdp_ticket()` 返回的 URL 连接时仍需管理 Bearer 头；现有 CDP bridge 能在宿主自动申请票据和鉴权，无需脚本处理令牌。
 
 ## 从 Stash 社区规则生成脚本
 

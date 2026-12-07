@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parse_date, subtract_days, gjson, dig, replace_all, replace_at, slugify, altwolia, replace, base64_encode, base64_decode, browser_http, browser_json, browser_open, browser_set_cookies, cdp } from "./core.js";
+import { parse_date, subtract_days, gjson, dig, replace_all, replace_at, slugify, altwolia, replace, base64_encode, base64_decode, browser_http, browser_json, browser_open, browser_set_cookies, cdp, OuterBrowser } from "./core.js";
 
 const cases = [
   ["2006-01-02", "2020-03-04", "2020-03-04"],
@@ -329,4 +329,24 @@ test("browser helpers surface host errors instead of falling back to http", () =
   globalThis.__browser = () => JSON.stringify({ error: "browser is not configured; set SANDBROWSER_URL/SANDBROWSER_SANDBOX or CDP_URL" });
   assert.throws(() => browser_open("https://e.com"), /browser is not configured/);
   delete globalThis.__browser;
+});
+
+test("OuterBrowser navigation enables FlareSolverr by default and accepts explicit zero", () => {
+  const requests = [];
+  globalThis.__outer_browser = (_, operation, args) => {
+    assert.equal(operation, "navigate");
+    requests.push(JSON.parse(args));
+    return JSON.stringify({ data: { url: requests.at(-1).url } });
+  };
+  try {
+    const browser = new OuterBrowser();
+    browser.navigate("https://example.com/");
+    browser.navigate("about:blank", { flaresolverr: 0 });
+    assert.deepEqual(requests, [
+      { url: "https://example.com/", flaresolverr: 1 },
+      { url: "about:blank", flaresolverr: 0 },
+    ]);
+  } finally {
+    delete globalThis.__outer_browser;
+  }
 });

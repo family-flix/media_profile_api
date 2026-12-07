@@ -38,6 +38,7 @@ pub struct AppState {
     cookies: Option<Arc<crate::clearance::CookieJar>>,
     /// Optional CDP browser used by scripts that need rendered pages.
     browser: Option<Arc<crate::browser::BrowserSettings>>,
+    outer_browser: Option<Arc<crate::outer_browser::OuterBrowser>>,
 }
 
 impl AppState {
@@ -58,6 +59,7 @@ impl AppState {
             clearance: None,
             cookies: None,
             browser: None,
+            outer_browser: None,
         })
     }
 
@@ -81,6 +83,14 @@ impl AppState {
 
     pub fn with_browser(mut self, browser: Option<Arc<crate::browser::BrowserSettings>>) -> Self {
         self.browser = browser;
+        self
+    }
+
+    pub fn with_outer_browser(
+        mut self,
+        browser: Option<Arc<crate::outer_browser::OuterBrowser>>,
+    ) -> Self {
+        self.outer_browser = browser;
         self
     }
 }
@@ -277,17 +287,18 @@ async fn invoke(
             }
         };
     let timeout = state.timeout;
-    let clearance = state.clearance.clone();
-    let cookies = state.cookies.clone();
-    let browser = state.browser.clone();
+    let services = runner::RunServices {
+        clearance: state.clearance.clone(),
+        cookies: state.cookies.clone(),
+        browser: state.browser.clone(),
+        outer_browser: state.outer_browser.clone(),
+    };
     let current = script.clone();
     // The permit lives in the worker so HTTP cancellation cannot release a running JS slot.
     let result = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        runner::run_with_context(
-            &current, &operation, input, timeout, clearance, cookies, browser,
-        )
-        .map_err(|error| format!("{error:#}"))
+        runner::run_with_context(&current, &operation, input, timeout, services)
+            .map_err(|error| format!("{error:#}"))
     })
     .await
     .map_err(|error| error.to_string())
