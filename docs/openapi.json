@@ -1,0 +1,6251 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Media Profile API",
+    "version": "0.1.0",
+    "description": "多来源媒体资料聚合 API。普通接口无需鉴权，管理接口使用 ADMIN_TOKEN Bearer；未配置管理令牌时管理功能返回 503。成功响应为 {code:0,msg,data}；业务错误为 {code,msg,data:null}，全部来源搜索失败例外为 code=1002 并保留搜索 data。框架提取错误可能为纯文本（400/413/415/422）。这是端口 3201 的媒体服务文档，外部 sandbox/browser-go 的端口 8000 API 独立提供文档。"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "当前部署，同源请求"
+    }
+  ],
+  "tags": [
+    {
+      "name": "服务"
+    },
+    {
+      "name": "媒体"
+    },
+    {
+      "name": "演员"
+    },
+    {
+      "name": "图库"
+    },
+    {
+      "name": "图片"
+    },
+    {
+      "name": "实时搜索"
+    },
+    {
+      "name": "来源脚本"
+    },
+    {
+      "name": "浏览器管理"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "security": [],
+        "operationId": "getHealth",
+        "tags": [
+          "服务"
+        ],
+        "summary": "服务健康与脚本加载状态",
+        "responses": {
+          "200": {
+            "description": "成功；errors 非空表示部分脚本加载失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ping": {
+      "get": {
+        "security": [],
+        "operationId": "ping",
+        "tags": [
+          "服务"
+        ],
+        "summary": "服务健康与脚本加载状态",
+        "responses": {
+          "200": {
+            "description": "成功；errors 非空表示部分脚本加载失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/health"
+      }
+    },
+    "/scripts": {
+      "get": {
+        "security": [],
+        "operationId": "listScripts",
+        "tags": [
+          "来源脚本"
+        ],
+        "summary": "列出来源、能力和配置声明",
+        "description": "不返回脚本源码或实际配置密钥。",
+        "responses": {
+          "200": {
+            "description": "脚本列表与加载错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptsResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search": {
+      "get": {
+        "security": [],
+        "operationId": "searchMedia",
+        "tags": [
+          "媒体"
+        ],
+        "summary": "聚合搜索媒体",
+        "description": "keyword 或 q 必须提供一个。合法空结果算成功；部分来源失败仍返回 200，错误保留在 sources[].error；全部来源失败为 502/code=1002 并保留搜索 data。未指定来源时按名称匹配、权重排序，不跨站去重。总量字段固定为 null。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Keyword"
+          },
+          {
+            "$ref": "#/components/parameters/KeywordAlias"
+          },
+          {
+            "$ref": "#/components/parameters/Sources"
+          },
+          {
+            "$ref": "#/components/parameters/SearchSource"
+          },
+          {
+            "$ref": "#/components/parameters/SearchPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAdult"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "搜索结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "全部来源失败，保留各来源错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSearchFailed"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "security": [],
+        "operationId": "searchMediaV1",
+        "tags": [
+          "媒体"
+        ],
+        "summary": "聚合搜索媒体",
+        "description": "keyword 或 q 必须提供一个。合法空结果算成功；部分来源失败仍返回 200，错误保留在 sources[].error；全部来源失败为 502/code=1002 并保留搜索 data。未指定来源时按名称匹配、权重排序，不跨站去重。总量字段固定为 null。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Keyword"
+          },
+          {
+            "$ref": "#/components/parameters/KeywordAlias"
+          },
+          {
+            "$ref": "#/components/parameters/Sources"
+          },
+          {
+            "$ref": "#/components/parameters/SearchSource"
+          },
+          {
+            "$ref": "#/components/parameters/SearchPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAdult"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "搜索结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "全部来源失败，保留各来源错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSearchFailed"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/search"
+      }
+    },
+    "/details": {
+      "get": {
+        "security": [],
+        "operationId": "getMediaDetails",
+        "tags": [
+          "媒体"
+        ],
+        "summary": "按 ID 查询媒体详情",
+        "description": "来源必须声明 details 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/details": {
+      "get": {
+        "security": [],
+        "operationId": "getMediaDetailsV1",
+        "tags": [
+          "媒体"
+        ],
+        "summary": "按 ID 查询媒体详情",
+        "description": "来源必须声明 details 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/details"
+      }
+    },
+    "/details/url": {
+      "get": {
+        "security": [],
+        "operationId": "getMediaByUrl",
+        "tags": [
+          "媒体"
+        ],
+        "summary": "按来源链接查询媒体",
+        "description": "来源必须声明 url 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Url"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/details/url": {
+      "get": {
+        "security": [],
+        "operationId": "getMediaByUrlV1",
+        "tags": [
+          "媒体"
+        ],
+        "summary": "按来源链接查询媒体",
+        "description": "来源必须声明 url 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Url"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/details/url"
+      }
+    },
+    "/fragment": {
+      "post": {
+        "security": [],
+        "operationId": "matchMediaFragment",
+        "tags": [
+          "媒体"
+        ],
+        "summary": "按片段匹配媒体",
+        "description": "来源必须声明 fragment 能力；title、catalog_number、filename、fingerprint 至少一项去空白后非空，各项最多 4096 字且无控制字符。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fragment": {
+      "post": {
+        "security": [],
+        "operationId": "matchMediaFragmentV1",
+        "tags": [
+          "媒体"
+        ],
+        "summary": "按片段匹配媒体",
+        "description": "来源必须声明 fragment 能力；title、catalog_number、filename、fingerprint 至少一项去空白后非空，各项最多 4096 字且无控制字符。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/fragment"
+      }
+    },
+    "/performer/search": {
+      "get": {
+        "security": [],
+        "operationId": "searchPerformer",
+        "tags": [
+          "演员"
+        ],
+        "summary": "聚合搜索演员",
+        "description": "keyword 或 q 必须提供一个。合法空结果算成功；部分来源失败仍返回 200，错误保留在 sources[].error；全部来源失败为 502/code=1002 并保留搜索 data。未指定来源时按名称匹配、权重排序，不跨站去重。总量字段固定为 null。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Keyword"
+          },
+          {
+            "$ref": "#/components/parameters/KeywordAlias"
+          },
+          {
+            "$ref": "#/components/parameters/Sources"
+          },
+          {
+            "$ref": "#/components/parameters/SearchSource"
+          },
+          {
+            "$ref": "#/components/parameters/SearchPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAdult"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "搜索结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "全部来源失败，保留各来源错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerSearchFailed"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/performer/search": {
+      "get": {
+        "security": [],
+        "operationId": "searchPerformerV1",
+        "tags": [
+          "演员"
+        ],
+        "summary": "聚合搜索演员",
+        "description": "keyword 或 q 必须提供一个。合法空结果算成功；部分来源失败仍返回 200，错误保留在 sources[].error；全部来源失败为 502/code=1002 并保留搜索 data。未指定来源时按名称匹配、权重排序，不跨站去重。总量字段固定为 null。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Keyword"
+          },
+          {
+            "$ref": "#/components/parameters/KeywordAlias"
+          },
+          {
+            "$ref": "#/components/parameters/Sources"
+          },
+          {
+            "$ref": "#/components/parameters/SearchSource"
+          },
+          {
+            "$ref": "#/components/parameters/SearchPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAdult"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "搜索结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "全部来源失败，保留各来源错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerSearchFailed"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/performer/search"
+      }
+    },
+    "/performer/details": {
+      "get": {
+        "security": [],
+        "operationId": "getPerformerDetails",
+        "tags": [
+          "演员"
+        ],
+        "summary": "按 ID 查询演员详情",
+        "description": "来源必须声明 details 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/performer/details": {
+      "get": {
+        "security": [],
+        "operationId": "getPerformerDetailsV1",
+        "tags": [
+          "演员"
+        ],
+        "summary": "按 ID 查询演员详情",
+        "description": "来源必须声明 details 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/performer/details"
+      }
+    },
+    "/performer/details/url": {
+      "get": {
+        "security": [],
+        "operationId": "getPerformerByUrl",
+        "tags": [
+          "演员"
+        ],
+        "summary": "按来源链接查询演员",
+        "description": "来源必须声明 url 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Url"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/performer/details/url": {
+      "get": {
+        "security": [],
+        "operationId": "getPerformerByUrlV1",
+        "tags": [
+          "演员"
+        ],
+        "summary": "按来源链接查询演员",
+        "description": "来源必须声明 url 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Url"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/performer/details/url"
+      }
+    },
+    "/performer/fragment": {
+      "post": {
+        "security": [],
+        "operationId": "matchPerformerFragment",
+        "tags": [
+          "演员"
+        ],
+        "summary": "按片段匹配演员",
+        "description": "来源必须声明 fragment 能力；title、catalog_number、filename、fingerprint 至少一项去空白后非空，各项最多 4096 字且无控制字符。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/performer/fragment": {
+      "post": {
+        "security": [],
+        "operationId": "matchPerformerFragmentV1",
+        "tags": [
+          "演员"
+        ],
+        "summary": "按片段匹配演员",
+        "description": "来源必须声明 fragment 能力；title、catalog_number、filename、fingerprint 至少一项去空白后非空，各项最多 4096 字且无控制字符。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformerDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/performer/fragment"
+      }
+    },
+    "/gallery/details": {
+      "get": {
+        "security": [],
+        "operationId": "getGalleryDetails",
+        "tags": [
+          "图库"
+        ],
+        "summary": "按 ID 查询图库详情",
+        "description": "来源必须声明 details 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GalleryDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/gallery/details": {
+      "get": {
+        "security": [],
+        "operationId": "getGalleryDetailsV1",
+        "tags": [
+          "图库"
+        ],
+        "summary": "按 ID 查询图库详情",
+        "description": "来源必须声明 details 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GalleryDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/gallery/details"
+      }
+    },
+    "/gallery/details/url": {
+      "get": {
+        "security": [],
+        "operationId": "getGalleryByUrl",
+        "tags": [
+          "图库"
+        ],
+        "summary": "按来源链接查询图库",
+        "description": "来源必须声明 url 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Url"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GalleryDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/gallery/details/url": {
+      "get": {
+        "security": [],
+        "operationId": "getGalleryByUrlV1",
+        "tags": [
+          "图库"
+        ],
+        "summary": "按来源链接查询图库",
+        "description": "来源必须声明 url 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Url"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GalleryDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/gallery/details/url"
+      }
+    },
+    "/gallery/fragment": {
+      "post": {
+        "security": [],
+        "operationId": "matchGalleryFragment",
+        "tags": [
+          "图库"
+        ],
+        "summary": "按片段匹配图库",
+        "description": "来源必须声明 fragment 能力；title、catalog_number、filename、fingerprint 至少一项去空白后非空，各项最多 4096 字且无控制字符。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GalleryDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/gallery/fragment": {
+      "post": {
+        "security": [],
+        "operationId": "matchGalleryFragmentV1",
+        "tags": [
+          "图库"
+        ],
+        "summary": "按片段匹配图库",
+        "description": "来源必须声明 fragment 能力；title、catalog_number、filename、fingerprint 至少一项去空白后非空，各项最多 4096 字且无控制字符。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GalleryDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/gallery/fragment"
+      }
+    },
+    "/image/details": {
+      "get": {
+        "security": [],
+        "operationId": "getImageDetails",
+        "tags": [
+          "图片"
+        ],
+        "summary": "按 ID 查询图片详情",
+        "description": "来源必须声明 details 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/image/details": {
+      "get": {
+        "security": [],
+        "operationId": "getImageDetailsV1",
+        "tags": [
+          "图片"
+        ],
+        "summary": "按 ID 查询图片详情",
+        "description": "来源必须声明 details 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/image/details"
+      }
+    },
+    "/image/details/url": {
+      "get": {
+        "security": [],
+        "operationId": "getImageByUrl",
+        "tags": [
+          "图片"
+        ],
+        "summary": "按来源链接查询图片",
+        "description": "来源必须声明 url 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Url"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/image/details/url": {
+      "get": {
+        "security": [],
+        "operationId": "getImageByUrlV1",
+        "tags": [
+          "图片"
+        ],
+        "summary": "按来源链接查询图片",
+        "description": "来源必须声明 url 能力。source 或 platform 至少提供一个。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Source"
+          },
+          {
+            "$ref": "#/components/parameters/Platform"
+          },
+          {
+            "$ref": "#/components/parameters/Url"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/image/details/url"
+      }
+    },
+    "/image/fragment": {
+      "post": {
+        "security": [],
+        "operationId": "matchImageFragment",
+        "tags": [
+          "图片"
+        ],
+        "summary": "按片段匹配图片",
+        "description": "来源必须声明 fragment 能力；title、catalog_number、filename、fingerprint 至少一项去空白后非空，各项最多 4096 字且无控制字符。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/image/fragment": {
+      "post": {
+        "security": [],
+        "operationId": "matchImageFragmentV1",
+        "tags": [
+          "图片"
+        ],
+        "summary": "按片段匹配图片",
+        "description": "来源必须声明 fragment 能力；title、catalog_number、filename、fingerprint 至少一项去空白后非空，各项最多 4096 字且无控制字符。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FragmentBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "详情。未知标量为 null，未知列表为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageDetailsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/image/fragment"
+      }
+    },
+    "/ws/search": {
+      "get": {
+        "security": [],
+        "operationId": "streamMediaSearch",
+        "tags": [
+          "实时搜索"
+        ],
+        "summary": "WebSocket 实时媒体搜索",
+        "description": "需 WebSocket 客户端，Swagger UI 的 HTTP Execute 无法完成会话。连接参数与 /search 相同，先校验后升级；每个来源完成推送 source 帧（失败时 error 非空、results 为空），最终推送 done 帧并关闭。done.results 排序与同步搜索一致，all_failed 表示全部来源失败。消息结构见 SearchFrame。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Keyword"
+          },
+          {
+            "$ref": "#/components/parameters/KeywordAlias"
+          },
+          {
+            "$ref": "#/components/parameters/Sources"
+          },
+          {
+            "$ref": "#/components/parameters/SearchSource"
+          },
+          {
+            "$ref": "#/components/parameters/SearchPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAdult"
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket 升级，之后交换 JSON 文本帧。"
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-protocol": "websocket",
+        "x-messages": {
+          "source": {
+            "$ref": "#/components/schemas/WsSource"
+          },
+          "done": {
+            "$ref": "#/components/schemas/WsDone"
+          }
+        }
+      }
+    },
+    "/api/v1/ws/search": {
+      "get": {
+        "security": [],
+        "operationId": "streamMediaSearchV1",
+        "tags": [
+          "实时搜索"
+        ],
+        "summary": "WebSocket 实时媒体搜索",
+        "description": "需 WebSocket 客户端，Swagger UI 的 HTTP Execute 无法完成会话。连接参数与 /search 相同，先校验后升级；每个来源完成推送 source 帧（失败时 error 非空、results 为空），最终推送 done 帧并关闭。done.results 排序与同步搜索一致，all_failed 表示全部来源失败。消息结构见 SearchFrame。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Keyword"
+          },
+          {
+            "$ref": "#/components/parameters/KeywordAlias"
+          },
+          {
+            "$ref": "#/components/parameters/Sources"
+          },
+          {
+            "$ref": "#/components/parameters/SearchSource"
+          },
+          {
+            "$ref": "#/components/parameters/SearchPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAdult"
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket 升级，之后交换 JSON 文本帧。"
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-protocol": "websocket",
+        "x-messages": {
+          "source": {
+            "$ref": "#/components/schemas/WsSource"
+          },
+          "done": {
+            "$ref": "#/components/schemas/WsDone"
+          }
+        },
+        "x-alias-of": "/ws/search"
+      }
+    },
+    "/scripts/{id}": {
+      "put": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "operationId": "installScript",
+        "tags": [
+          "来源脚本"
+        ],
+        "summary": "安装或覆盖升级脚本",
+        "description": "需 ADMIN_TOKEN；未配置时 503。最多 512 KiB UTF-8 源码；语法、导出、manifest 和配置声明校验通过后原子替换，失败保留旧版。不会验证上游在线可用性。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ScriptId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已安装的 manifest。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN 缺失或不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "operationId": "removeScript",
+        "tags": [
+          "来源脚本"
+        ],
+        "summary": "删除来源脚本",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ScriptId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已删除。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN 缺失或不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/clearance": {
+      "post": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "operationId": "refreshClearance",
+        "tags": [
+          "浏览器管理"
+        ],
+        "summary": "求解并缓存来源的 Cloudflare 凭证",
+        "description": "需 ADMIN_TOKEN 和 SANDBROWSER 配置；驱动真实浏览器，最多约 120 秒，独立于脚本预算。HTTPS URL 必须匹配来源域名（支持通配）。凭证用于后续普通 HTTP 请求重放；JAVLibrary 已直接走持久 sandbox 会话。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearanceBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "凭证摘要，不返回 Cookie 值。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN 缺失或不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/clearance": {
+      "post": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "operationId": "refreshClearanceV1",
+        "tags": [
+          "浏览器管理"
+        ],
+        "summary": "求解并缓存来源的 Cloudflare 凭证",
+        "description": "需 ADMIN_TOKEN 和 SANDBROWSER 配置；驱动真实浏览器，最多约 120 秒，独立于脚本预算。HTTPS URL 必须匹配来源域名（支持通配）。凭证用于后续普通 HTTP 请求重放；JAVLibrary 已直接走持久 sandbox 会话。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearanceBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "凭证摘要，不返回 Cookie 值。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN 缺失或不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "来源或脚本不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过 1 MiB。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体 Content-Type 必须为 application/json。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "JSON 结构或字段类型错误，框架返回纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/admin/clearance"
+      }
+    },
+    "/admin/browser": {
+      "get": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "operationId": "getBrowserInfo",
+        "tags": [
+          "浏览器管理"
+        ],
+        "summary": "查询 CDP 浏览器信息",
+        "description": "需 ADMIN_TOKEN；连接真实 CDP 端点读取版本及页面数量。",
+        "responses": {
+          "200": {
+            "description": "浏览器信息。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserInfoResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN 缺失或不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/browser": {
+      "get": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "operationId": "getBrowserInfoV1",
+        "tags": [
+          "浏览器管理"
+        ],
+        "summary": "查询 CDP 浏览器信息",
+        "description": "需 ADMIN_TOKEN；连接真实 CDP 端点读取版本及页面数量。",
+        "responses": {
+          "200": {
+            "description": "浏览器信息。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserInfoResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN 缺失或不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/admin/browser"
+      }
+    },
+    "/admin/browser/restart": {
+      "post": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "operationId": "restartBrowser",
+        "tags": [
+          "浏览器管理"
+        ],
+        "summary": "重启 sandbox 浏览器",
+        "description": "需 ADMIN_TOKEN；仅 sandbrowser 后端支持，直连 CDP 返回 400。会中断该实例的页面操作。无需 JSON 请求体。",
+        "responses": {
+          "200": {
+            "description": "sandbox 的原始重启结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserRestartResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN 缺失或不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/browser/restart": {
+      "post": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "operationId": "restartBrowserV1",
+        "tags": [
+          "浏览器管理"
+        ],
+        "summary": "重启 sandbox 浏览器",
+        "description": "需 ADMIN_TOKEN；仅 sandbrowser 后端支持，直连 CDP 返回 400。会中断该实例的页面操作。无需 JSON 请求体。",
+        "responses": {
+          "200": {
+            "description": "sandbox 的原始重启结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserRestartResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或来源能力不合法；框架查询提取错误可能为纯文本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN 缺失或不匹配。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部或脚本目录错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游请求、浏览器或脚本执行失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无匹配来源、聚合预算超限，或管理/浏览器功能未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-alias-of": "/admin/browser/restart"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "AdminBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "填写本项目 ADMIN_TOKEN，省略 Bearer 前缀。与 sandbox 管理令牌独立。"
+      }
+    },
+    "parameters": {
+      "Keyword": {
+        "name": "keyword",
+        "in": "query",
+        "description": "搜索词，去除首尾空白后 1–80 字，无控制字符。与 q 至少提供一个；两者同时提供会被拒绝。",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "example": "三体"
+      },
+      "KeywordAlias": {
+        "name": "q",
+        "in": "query",
+        "description": "keyword 的别名，不要同时提供。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Sources": {
+        "name": "sources",
+        "in": "query",
+        "description": "逗号分隔的来源 ID；省略时聚合默认启用的来源，受成人过滤及 SEARCH_MAX_SOURCES 限制。显式指定时按来源 ID 顺序合并，不按名称评分重排。与 source/platform 不要同时提供。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "SearchSource": {
+        "name": "source",
+        "in": "query",
+        "description": "sources 的别名，可为逗号分隔 ID。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "SearchPlatform": {
+        "name": "platform",
+        "in": "query",
+        "description": "sources 的别名。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 1
+        }
+      },
+      "IncludeAdult": {
+        "name": "include_adult",
+        "in": "query",
+        "description": "聚合时包含成人来源，并传入来源脚本；显式指定成人来源时可不设置此参数。",
+        "schema": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "Source": {
+        "name": "source",
+        "in": "query",
+        "description": "来源 ID，与 platform 至少提供一个。",
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,64}$"
+        }
+      },
+      "Platform": {
+        "name": "platform",
+        "in": "query",
+        "description": "source 的别名，不要同时提供。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Id": {
+        "name": "id",
+        "in": "query",
+        "required": true,
+        "description": "原样使用搜索结果中的 id；最长 2048 UTF-8 字节。",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "Url": {
+        "name": "url",
+        "in": "query",
+        "required": true,
+        "description": "该来源声明的精确域名上的绝对 HTTPS URL，无用户名密码；最长 2048 UTF-8 字节。",
+        "schema": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "maxLength": 2048
+        }
+      },
+      "ScriptId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,64}$"
+        }
+      }
+    },
+    "schemas": {
+      "Common": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "来源记录 ID，作为字符串原样传递；与 source 一起标识记录。"
+          },
+          "source": {
+            "type": "string"
+          },
+          "adult": {
+            "type": "boolean"
+          },
+          "homepage": {
+            "type": "string",
+            "format": "uri"
+          },
+          "overview": {
+            "type": "string",
+            "nullable": true
+          },
+          "poster_path": {
+            "type": "string",
+            "nullable": true
+          },
+          "backdrop_path": {
+            "type": "string",
+            "nullable": true
+          },
+          "original_language": {
+            "type": "string",
+            "nullable": true
+          },
+          "genre_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "popularity": {
+            "type": "number",
+            "nullable": true
+          },
+          "vote_average": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 10
+          },
+          "vote_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "adult",
+          "homepage",
+          "overview",
+          "poster_path",
+          "backdrop_path",
+          "original_language",
+          "genre_ids",
+          "popularity",
+          "vote_average",
+          "vote_count",
+          "year"
+        ]
+      },
+      "MovieSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Common"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "media_type": {
+                "type": "string",
+                "enum": [
+                  "movie",
+                  "video",
+                  "music",
+                  "book"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "original_title": {
+                "type": "string",
+                "nullable": true
+              },
+              "release_date": {
+                "type": "string",
+                "format": "date",
+                "nullable": true
+              },
+              "catalog_number": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "media_type",
+              "title",
+              "original_title",
+              "release_date",
+              "catalog_number"
+            ]
+          }
+        ]
+      },
+      "TvSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Common"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "media_type": {
+                "type": "string",
+                "enum": [
+                  "tv"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "original_name": {
+                "type": "string",
+                "nullable": true
+              },
+              "first_air_date": {
+                "type": "string",
+                "format": "date",
+                "nullable": true
+              },
+              "origin_country": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "media_type",
+              "name",
+              "original_name",
+              "first_air_date",
+              "origin_country"
+            ]
+          }
+        ]
+      },
+      "MediaSummary": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MovieSummary"
+          },
+          {
+            "$ref": "#/components/schemas/TvSummary"
+          }
+        ]
+      },
+      "Genre": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "Cast": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "character": {
+            "type": "string",
+            "nullable": true
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "profile_path": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "character",
+          "order",
+          "profile_path"
+        ]
+      },
+      "Crew": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string",
+            "nullable": true
+          },
+          "department": {
+            "type": "string",
+            "nullable": true
+          },
+          "profile_path": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "job",
+          "department",
+          "profile_path"
+        ]
+      },
+      "Credits": {
+        "type": "object",
+        "properties": {
+          "cast": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cast"
+            }
+          },
+          "crew": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Crew"
+            }
+          }
+        },
+        "required": [
+          "cast",
+          "crew"
+        ]
+      },
+      "ProductionCompany": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "logo_path": {
+            "type": "string",
+            "nullable": true
+          },
+          "origin_country": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "logo_path",
+          "origin_country"
+        ]
+      },
+      "DetailFields": {
+        "type": "object",
+        "properties": {
+          "genres": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Genre"
+            }
+          },
+          "credits": {
+            "$ref": "#/components/schemas/Credits"
+          },
+          "production_companies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductionCompany"
+            }
+          },
+          "status": {
+            "type": "string",
+            "nullable": true
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "genres",
+          "credits",
+          "production_companies",
+          "status",
+          "warnings"
+        ]
+      },
+      "MovieDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MovieSummary"
+          },
+          {
+            "$ref": "#/components/schemas/DetailFields"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "runtime": {
+                "type": "integer",
+                "minimum": 0,
+                "nullable": true,
+                "description": "时长，单位分钟。"
+              }
+            },
+            "required": [
+              "runtime"
+            ]
+          }
+        ]
+      },
+      "Episode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "episode_number": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "season_number": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "overview": {
+            "type": "string",
+            "nullable": true
+          },
+          "air_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "still_path": {
+            "type": "string",
+            "nullable": true
+          },
+          "runtime": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "vote_average": {
+            "type": "number",
+            "nullable": true
+          },
+          "vote_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "homepage",
+          "episode_number",
+          "season_number",
+          "overview",
+          "air_date",
+          "still_path",
+          "runtime",
+          "vote_average",
+          "vote_count"
+        ]
+      },
+      "Season": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "season_number": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "overview": {
+            "type": "string",
+            "nullable": true
+          },
+          "air_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "poster_path": {
+            "type": "string",
+            "nullable": true
+          },
+          "episode_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "episodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Episode"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "season_number",
+          "overview",
+          "air_date",
+          "poster_path",
+          "episode_count",
+          "episodes"
+        ]
+      },
+      "TvDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TvSummary"
+          },
+          {
+            "$ref": "#/components/schemas/DetailFields"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "number_of_seasons": {
+                "type": "integer",
+                "minimum": 0,
+                "nullable": true
+              },
+              "number_of_episodes": {
+                "type": "integer",
+                "minimum": 0,
+                "nullable": true
+              },
+              "seasons": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Season"
+                }
+              }
+            },
+            "required": [
+              "number_of_seasons",
+              "number_of_episodes",
+              "seasons"
+            ]
+          }
+        ]
+      },
+      "MediaDetails": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MovieDetails"
+          },
+          {
+            "$ref": "#/components/schemas/TvDetails"
+          }
+        ]
+      },
+      "PerformerSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "adult": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "disambiguation": {
+            "type": "string",
+            "nullable": true
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "image": {
+            "type": "string",
+            "nullable": true
+          },
+          "gender": {
+            "type": "string",
+            "nullable": true
+          },
+          "birth_date": {
+            "type": "string",
+            "nullable": true
+          },
+          "death_date": {
+            "type": "string",
+            "nullable": true
+          },
+          "ethnicity": {
+            "type": "string",
+            "nullable": true
+          },
+          "country": {
+            "type": "string",
+            "nullable": true
+          },
+          "eye_color": {
+            "type": "string",
+            "nullable": true
+          },
+          "hair_color": {
+            "type": "string",
+            "nullable": true
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "weight": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "measurements": {
+            "type": "string",
+            "nullable": true
+          },
+          "tattoos": {
+            "type": "string",
+            "nullable": true
+          },
+          "piercings": {
+            "type": "string",
+            "nullable": true
+          },
+          "overview": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "adult",
+          "name",
+          "disambiguation",
+          "aliases",
+          "urls",
+          "image",
+          "gender",
+          "birth_date",
+          "death_date",
+          "ethnicity",
+          "country",
+          "eye_color",
+          "hair_color",
+          "height",
+          "weight",
+          "measurements",
+          "tattoos",
+          "piercings",
+          "overview"
+        ]
+      },
+      "PerformerDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PerformerSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "warnings"
+            ]
+          }
+        ]
+      },
+      "PerformerLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "image": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "image"
+        ]
+      },
+      "GallerySummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "adult": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "homepage": {
+            "type": "string",
+            "nullable": true
+          },
+          "overview": {
+            "type": "string",
+            "nullable": true
+          },
+          "image": {
+            "type": "string",
+            "nullable": true
+          },
+          "date": {
+            "type": "string",
+            "nullable": true
+          },
+          "rating": {
+            "type": "number",
+            "nullable": true
+          },
+          "studio": {
+            "type": "string",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "performer_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "adult",
+          "title",
+          "homepage",
+          "overview",
+          "image",
+          "date",
+          "rating",
+          "studio",
+          "tags",
+          "performer_ids"
+        ]
+      },
+      "ImageSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "adult": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "homepage": {
+            "type": "string",
+            "nullable": true
+          },
+          "overview": {
+            "type": "string",
+            "nullable": true
+          },
+          "image": {
+            "type": "string",
+            "nullable": true
+          },
+          "date": {
+            "type": "string",
+            "nullable": true
+          },
+          "rating": {
+            "type": "number",
+            "nullable": true
+          },
+          "studio": {
+            "type": "string",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "performer_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "catalog_number": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "adult",
+          "title",
+          "homepage",
+          "overview",
+          "image",
+          "date",
+          "rating",
+          "studio",
+          "tags",
+          "performer_ids",
+          "catalog_number"
+        ]
+      },
+      "GalleryDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GallerySummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "performers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PerformerLink"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "performers",
+              "warnings"
+            ]
+          }
+        ]
+      },
+      "ImageDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ImageSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "performers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PerformerLink"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "performers",
+              "warnings"
+            ]
+          }
+        ]
+      },
+      "SourceStatus": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "integer"
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "source",
+          "version",
+          "weight",
+          "elapsed_ms",
+          "count",
+          "error"
+        ]
+      },
+      "MediaSearchData": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "returned_results": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaSummary"
+            }
+          },
+          "total_results": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              null
+            ],
+            "description": "未收集可合并的完整总量，固定为 null。"
+          },
+          "total_pages": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              null
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceStatus"
+            }
+          },
+          "script_errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "returned_results",
+          "results",
+          "total_results",
+          "total_pages",
+          "sources",
+          "script_errors"
+        ]
+      },
+      "MediaSearchResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaSearchData"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "MediaSearchFailed": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              1002
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaSearchData"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "PerformerSearchData": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "returned_results": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PerformerSummary"
+            }
+          },
+          "total_results": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              null
+            ],
+            "description": "未收集可合并的完整总量，固定为 null。"
+          },
+          "total_pages": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              null
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceStatus"
+            }
+          },
+          "script_errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "returned_results",
+          "results",
+          "total_results",
+          "total_pages",
+          "sources",
+          "script_errors"
+        ]
+      },
+      "PerformerSearchResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PerformerSearchData"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "PerformerSearchFailed": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              1002
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PerformerSearchData"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "MediaDetailsResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaDetails"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "PerformerDetailsResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PerformerDetails"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "GalleryDetailsResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GalleryDetails"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "ImageDetailsResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ImageDetails"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "WsSource": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SourceStatus"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "source"
+                ]
+              },
+              "results": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "results"
+            ]
+          }
+        ]
+      },
+      "WsDone": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "done"
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "returned_results": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaSummary"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceStatus"
+            }
+          },
+          "script_errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "all_failed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "page",
+          "returned_results",
+          "results",
+          "sources",
+          "script_errors",
+          "all_failed"
+        ]
+      },
+      "SearchFrame": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WsSource"
+          },
+          {
+            "$ref": "#/components/schemas/WsDone"
+          }
+        ]
+      },
+      "Manifest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,64}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "video",
+              "adult",
+              "short-drama"
+            ]
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "weight": {
+            "type": "integer",
+            "default": 50
+          },
+          "default_enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "config_schema": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "脚本声明的配置 JSON Schema，仅声明，无实际密钥值；未声明时省略。"
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "media": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "search",
+                    "details",
+                    "url",
+                    "fragment"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "performer": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "search",
+                    "details",
+                    "url",
+                    "fragment"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "gallery": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "details",
+                    "url",
+                    "fragment"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "image": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "details",
+                    "url",
+                    "fragment"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false,
+            "minProperties": 1
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "category",
+          "domains",
+          "weight",
+          "default_enabled"
+        ]
+      },
+      "ManifestResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Manifest"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "ScriptsResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "list": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Manifest"
+                }
+              },
+              "errors": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "list",
+              "errors"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "HealthResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "site": {
+                "type": "string",
+                "enum": [
+                  "media_profile_api"
+                ]
+              },
+              "scripts": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "errors": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "site",
+              "scripts",
+              "errors"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              null
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "FragmentBody": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,64}$"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096
+          },
+          "catalog_number": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096
+          },
+          "filename": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096
+          },
+          "fingerprint": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "title"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            }
+          },
+          {
+            "required": [
+              "catalog_number"
+            ],
+            "properties": {
+              "catalog_number": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            }
+          },
+          {
+            "required": [
+              "filename"
+            ],
+            "properties": {
+              "filename": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            }
+          },
+          {
+            "required": [
+              "fingerprint"
+            ],
+            "properties": {
+              "fingerprint": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            }
+          }
+        ]
+      },
+      "InstallBody": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 524288,
+            "description": "完整 JavaScript ES 模块，文件与 manifest.id 一致；限制按 UTF-8 字节计。"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "RemovedResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "removed": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "removed"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "ClearanceBody": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          }
+        },
+        "required": [
+          "source",
+          "url"
+        ]
+      },
+      "ClearanceResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "user_agent": {
+                "type": "string"
+              },
+              "cookie_count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "source",
+              "host",
+              "user_agent",
+              "cookie_count"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "BrowserInfoResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "backend": {
+                "type": "string",
+                "enum": [
+                  "sandbrowser",
+                  "direct"
+                ]
+              },
+              "version": {
+                "type": "string",
+                "nullable": true
+              },
+              "target_count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "backend",
+              "version",
+              "target_count"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      },
+      "BrowserRestartResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "sandbox 原始重启响应；通常包含其 code/message/data 包装。"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data"
+        ]
+      }
+    }
+  }
+}

@@ -57,6 +57,71 @@ const ITEM: &str =
     "return [{id:'1',media_type:'movie',title:ctx.keyword,homepage:'https://example.com/1'}]";
 
 #[tokio::test]
+async fn openapi_documents_and_local_swagger_assets_are_public_and_allowlisted() {
+    let (_directory, _state, app) = setup();
+    let (_, contract) = request(&app, "GET", "/openapi.json", None, Value::Null).await;
+    assert_eq!(contract["openapi"], "3.0.3");
+    assert_eq!(contract["servers"][0]["url"], "/");
+    assert_eq!(contract["paths"]["/search"]["get"]["security"], json!([]));
+    assert_eq!(
+        contract["paths"]["/scripts/{id}"]["put"]["security"],
+        json!([{"AdminBearer":[]}])
+    );
+    for (path, content_type) in [
+        ("/openapi.json", "application/json"),
+        ("/openapi.yaml", "application/yaml"),
+        ("/docs/", "text/html"),
+        ("/docs/swagger-init.js", "text/javascript"),
+        ("/docs/vendor/swagger-ui.css", "text/css"),
+        ("/docs/vendor/swagger-ui-bundle.js", "text/javascript"),
+        ("/docs/vendor/LICENSE", "text/plain"),
+        ("/docs/vendor/NOTICE", "text/plain"),
+        (
+            "/docs/vendor/swagger-ui-bundle.js.LICENSE.txt",
+            "text/plain",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert!(
+            response.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .starts_with(content_type),
+            "{path}"
+        );
+        assert_eq!(response.headers()["cache-control"], "no-cache");
+    }
+    let response = app
+        .clone()
+        .oneshot(Request::get("/docs").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(response.headers()["location"], "/docs/");
+    for path in [
+        "/docs/.env",
+        "/docs/vendor/README.md",
+        "/docs/%2e%2e/.env",
+        "/docs/openapi.json",
+    ] {
+        assert_eq!(
+            app.clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn frontend_pages_and_allowlisted_assets_are_served_without_exposing_files() {
     let (_directory, _state, router) = setup();
     for path in [

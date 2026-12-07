@@ -97,6 +97,7 @@ impl AppState {
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
+        .merge(crate::apidocs::router())
         .route("/", get(frontend_page))
         .route("/profile", get(frontend_page))
         .route("/profile/", get(frontend_page))

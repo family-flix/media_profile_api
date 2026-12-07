@@ -1,4 +1,5 @@
 mod api;
+mod apidocs;
 mod browser;
 mod clearance;
 mod config;

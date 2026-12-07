@@ -1,5 +1,7 @@
 # Third-party notices
 
+`docs/swagger/vendor` 包含 Swagger UI 5.36.0 的 JavaScript、CSS 及发行许可，来源为 `swagger-ui-dist`，采用 Apache-2.0。来源与版本见 [vendor README](docs/swagger/vendor/README.md)，原许可与第三方声明保留于 [LICENSE](docs/swagger/vendor/LICENSE)、[NOTICE](docs/swagger/vendor/NOTICE) 和 [JavaScript 第三方许可](docs/swagger/vendor/swagger-ui-bundle.js.LICENSE.txt)。资源内嵌于本项目二进制并在本地提供。
+
 优酷、爱奇艺、腾讯视频、芒果TV 的分集解析器和红果的 JSON 解析逻辑改编自 [ltaoo/findrss-scripts](https://github.com/ltaoo/findrss-scripts) 的 `rss/youku.js`、`rss/iqiyi.js`、`rss/vqq.js`、`rss/mgtv.js`、`rss/hongguo.js`。成人影片脚本的站点信息和卡片选择器参考同仓库 `rss/avmoo.js`、`rss/javbus.js`、`rss/javlibrary.js`、`rss/jabletv.js`、`rss/pornhub.js`、`rss/xvideos.js`、`rss/youporn.js`、`rss/redtube.js`、`rss/tube8.js`、`rss/eporner.js`。
 
 Copyright (c) 2026 ltaoo. 原 MIT 许可全文保留于 [docs/findrss-scripts-LICENSE](docs/findrss-scripts-LICENSE)。这些改编只提取媒体资料和官网播放链接，未引入参考库的浏览器或媒体代理后端。

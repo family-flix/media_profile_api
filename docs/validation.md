@@ -1246,3 +1246,11 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - 保留列表、精确番号跳转、详情及空搜索解析；增加空 HTML、验证页、错误 tab / 并发导航导致 URL 不匹配的明确错误。
 - 5 项来源测试改用本机模拟 sandbox HTTP 服务，验证 navigate → content 顺序、默认求解参数、读取 live DOM 而非求解响应 HTML、搜索跳转和错误分支。普通 fetch 安装拒绝调用的 mock；共享成人来源契约测试同步覆盖浏览器取页。
 - 本机只读查询 sandbox 实例列表后，将运行实例接入被 Git 忽略的 `.env` 并重启服务。全量 Rust 415 项、Node 83 项、格式、diff 与 Clippy（`-D warnings`）检查通过；真实搜索和浏览器交互由用户在前端手动验证。
+
+## 媒体服务 OpenAPI 与 Swagger UI（2026-12-06）
+
+- 新增 `/openapi.json`、`/openapi.yaml`、`/docs/`；`/docs` 重定向到带斜线入口。规范与 Swagger UI 5.36.0 静态资源内嵌于 Rust 二进制，资源按白名单提供，保留第三方许可，不依赖 CDN 或运行时 Node。
+- OpenAPI 3.0.3 覆盖 41 个业务操作，包含 `/api/v1` 和 `/api/ping` 别名、搜索与 WebSocket 帧、四类资源详情、脚本管理、clearance 与浏览器管理。普通接口声明无需鉴权，管理接口声明 ADMIN_TOKEN Bearer；记录参数别名、框架纯文本错误及搜索全部失败的特殊 502/code=1002 包装。
+- `tools/openapi/generate.mjs` 生成 JSON/YAML，标准校验器验证规范及相互一致性，并检查路由/方法覆盖、别名、鉴权及 20 个 Rust 结构体的序列化字段。Node 测试检查 Swagger 配置；Rust 测试检查公开文档、资源类型、重定向与非白名单路径 404。
+- Rust 416 项、前端/运行时 Node 83 项、Swagger 配置 1 项、OpenAPI 校验、构建、格式、diff 与 Clippy（`-D warnings`）通过。
+- 重启本机服务后，HTTP 检查 JSON、YAML 和 Swagger UI 三个入口均为 200，在线规范与已校验产物一致。未打开或自动化浏览器；界面及 Execute 操作由用户手动验证。

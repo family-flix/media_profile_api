@@ -1,0 +1,14 @@
+{
+  "name": "media-profile-openapi",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs",
+    "validate": "node generate.mjs --check && node validate.mjs",
+    "test": "node --test swagger.test.mjs"
+  },
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "13.1.0",
+    "js-yaml": "5.5.0"
+  }
+}

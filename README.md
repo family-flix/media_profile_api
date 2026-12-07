@@ -31,6 +31,29 @@ cargo build --release --locked
 
 可用 Node.js 20+ 运行前端状态测试：`npm run test:frontend`。`npm test` 运行 Rust 和前端测试。
 
+## OpenAPI 与 Swagger UI
+
+服务启动后可访问：
+
+- [Swagger UI](http://127.0.0.1:3201/docs/)：查看并调试 HTTP 接口。
+- [OpenAPI JSON](http://127.0.0.1:3201/openapi.json)：OpenAPI 3.0.3 规范。
+- [OpenAPI YAML](http://127.0.0.1:3201/openapi.yaml)：同一规范的 YAML 导出。
+
+文档覆盖全部业务接口与 `/api/v1` 别名，包含参数、媒体/演员/图库/图片模型、搜索部分失败与全部失败回包，以及 WebSocket 搜索的帧格式。普通接口无需鉴权；管理接口需在 **Authorize** 中只填本项目 `ADMIN_TOKEN` 的值，不加 `Bearer` 前缀。令牌仅保留在当前页面内存。Swagger UI 的 **Execute** 会发送真实请求；WebSocket 接口需使用专用客户端。
+
+JSON、YAML 和 Swagger UI 资源均随 Rust 二进制内嵌，不依赖 CDN 或运行时 Node 服务。反向代理访问时使用当前服务同源地址。此处是媒体服务（3201）的文档，sandbox/browser-go（8000）的 OpenAPI 独立提供。
+
+规范源为 [tools/openapi/generate.mjs](tools/openapi/generate.mjs)，生成文件为 [docs/openapi.json](docs/openapi.json) 和 [docs/openapi.yaml](docs/openapi.yaml)。修改路由或模型后生成并校验：
+
+```sh
+npm ci --prefix tools/openapi --ignore-scripts
+npm run generate --prefix tools/openapi
+npm run validate --prefix tools/openapi
+npm test --prefix tools/openapi
+```
+
+校验器检查标准规范、JSON/YAML 一致性、41 个业务操作的路由覆盖、别名一致性、管理鉴权声明及 Rust 模型序列化字段。生成后的文件提交进仓库；正常 `cargo build` 不需要 Node。
+
 ## 搜索与详情
 
 ```sh
