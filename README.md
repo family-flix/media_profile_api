@@ -217,6 +217,7 @@ python3 -c 'import json,pathlib; print(json.dumps({"source":pathlib.Path("script
 | `SANDBROWSER_SANDBOX` | 未设置 | 默认 sandbox ID，仅接受字母、数字、`-`、`_`；`OuterBrowser` 实例可指定其他 ID |
 | `CDP_URL` | 未设置 | 直连 CDP WebSocket 地址（`ws://`/`wss://`），优先于 `SANDBROWSER_*`；仅用于渲染，不提供 Cloudflare solve |
 | `CDP_TOKEN` | 未设置 | 直连 CDP 时附加的 Bearer 令牌（可选） |
+| `CLEARANCE_WARM_FILE` | 未设置 | 定时预热 Cloudflare 的 JSON 配置路径；需同时启用 `SANDBROWSER_*`，见[定时预热 Cloudflare](#定时预热-cloudflare) |
 
 ### 浏览器验证（Cloudflare）
 
@@ -229,6 +230,24 @@ curl -X POST 'http://127.0.0.1:3201/admin/clearance' \
 ```
 
 `sandbrowser` 返回的 Cookie 与 User-Agent 按目标主机缓存，之后的脚本请求会自动重放这两个头（`cf_clearance` 与 User-Agent 绑定，必须成对使用）；脚本已显式设置的 `Cookie`/`User-Agent` 不会被覆盖。目标 URL 必须是 HTTPS，且主机名需在该来源 `manifest.domains` 中声明，否则拒绝。凭证仅驻留内存，进程重启或 `cf_clearance` 过期（通常约 30 分钟）后需重新调用该接口；solve 最长约 120 秒，独立于 `SCRIPT_TIMEOUT_MS`，故不应在搜索请求内触发。也可手动把 `cookie` 与 `user_agent` 写入 `SCRIPT_CONFIG`（见[脚本配置声明](docs/scripts.md#声明脚本配置)），此时 `http()` 会注入这两个头。
+
+### 定时预热 Cloudflare
+
+`cf_clearance` 约 30 分钟后过期，过期后下一次搜索会重新触发一次较慢的 solve。设置 `CLEARANCE_WARM_FILE` 指向一个 JSON 配置，即可在后台按固定周期对**显式列出**的来源地址自动求解并刷新缓存：
+
+```json
+{
+  "interval_secs": 1800,
+  "targets": [
+    { "source": "javlibrary", "url": "https://www.javlibrary.com/cn/" }
+  ]
+}
+```
+
+- `interval_secs` 可选，默认 1800，范围 1–86400；`targets` 必须非空。
+- 每个 `url` 必须是 HTTPS，且主机名在该 `source` 的 `manifest.domains` 中声明，否则启动时该目标会被拒绝（只针对显式配置的 `source`+`url` 预热，不会自行发现地址）。
+- 服务启动后立即预热一轮，之后按 `interval_secs` 重复；每轮重新按最新脚本快照校验，因此热更新脚本会被尊重。单个目标求解失败只打印告警并跳过，不影响其余目标或服务本身。
+- 该功能依赖 `SANDBROWSER_*`（clearance 未启用时会跳过预热）；配置文件读取/解析失败时只告警并禁用预热，不阻断服务启动。任务是进程内后台任务，随进程退出结束。
 
 ### Cookie 文件
 

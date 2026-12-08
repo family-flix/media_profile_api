@@ -1256,3 +1256,82 @@ async fn weights_default_to_fifty_and_hot_updates_reorder_equal_matches() {
     assert_eq!(response.1["data"]["list"][0]["weight"], 100);
     assert_eq!(response.1["data"]["list"][1]["weight"], 50);
 }
+
+fn clearance_state(store: Arc<crate::clearance::ClearanceStore>) -> (TempDir, Arc<AppState>) {
+    let directory = TempDir::new().unwrap();
+    let state = Arc::new(
+        AppState::new(
+            directory.path().into(),
+            Duration::from_secs(2),
+            8,
+            None,
+            json!({}),
+        )
+        .unwrap()
+        .with_clearance(Some(store)),
+    );
+    state
+        .registry
+        .install("fixture", source("fixture", "1", "video", ITEM))
+        .unwrap();
+    (directory, state)
+}
+
+#[tokio::test]
+async fn solve_clearance_target_rejects_bad_input_before_network() {
+    // Point the store at an unreachable endpoint: every rejected call must return
+    // before any network attempt, so a timeout here would fail the test.
+    let store = Arc::new(
+        crate::clearance::ClearanceStore::new("http://127.0.0.1:1", "", "sb_test").unwrap(),
+    );
+    let (_directory, state) = clearance_state(store);
+
+    let (status, _) = solve_clearance_target(&state, "missing", "https://example.com/")
+        .await
+        .unwrap_err();
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = solve_clearance_target(&state, "fixture", "http://example.com/")
+        .await
+        .unwrap_err();
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = solve_clearance_target(&state, "fixture", "https://evil.test/")
+        .await
+        .unwrap_err();
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn warm_spawn_solves_targets_and_caches_credentials() {
+    let (base, handle) = spawn_json_server(
+        r#"{"code":0,"data":{"user_agent":"Warm/1.0","cookies":[{"name":"cf_clearance","value":"token","domain":"example.com","path":"/","expires":0.0}],"status":200}}"#,
+    );
+    let store = Arc::new(crate::clearance::ClearanceStore::new(&base, "", "sb_test").unwrap());
+    let (_directory, state) = clearance_state(store.clone());
+    crate::warm::spawn(
+        state.clone(),
+        Duration::from_secs(60),
+        vec![crate::warm::WarmTarget {
+            source: "fixture".into(),
+            url: "https://example.com/".into(),
+        }],
+    );
+    let url = reqwest::Url::parse("https://example.com/").unwrap();
+    let mut warmed = false;
+    for _ in 0..200 {
+        if let Some((header, user_agent)) = store.headers_for(&url) {
+            assert_eq!(header, "cf_clearance=token");
+            assert_eq!(user_agent, "Warm/1.0");
+            warmed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(warmed, "clearance credentials were not cached");
+    let received = handle.join().unwrap();
+    assert!(
+        received.starts_with("POST /sandbox/sb_test/browser/solve"),
+        "{received}"
+    );
+}

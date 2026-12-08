@@ -1260,3 +1260,11 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - 新增 `GET /api/search` 与 `GET /api/details`，复用原有搜索、详情处理函数，参数别名、校验和响应保持一致；现有 `/search`、`/details` 及 `/api/v1` 路径继续可用。
 - OpenAPI JSON/YAML 与 README 同步更新，规范现覆盖 43 个业务操作；文档校验扩展到所有 `x-alias-of` 声明。
 - 新增别名契约测试，使用本地合成脚本核对搜索结果、详情完整响应、`q`/`platform` 参数及空搜索词 400，不调用真实上游或浏览器。该测试、规范校验、构建、格式与 diff 检查通过。
+
+## 定时预热 Cloudflare 挑战（2026-12-08）
+
+- 新增 `CLEARANCE_WARM_FILE` 指向的 JSON 配置（`interval_secs` 默认 1800、范围 1–86400，`targets` 非空），启动后立即预热一轮并按间隔重复。配置读取/解析失败只告警并禁用预热，不阻断服务启动。
+- `src/api.rs` 抽出 `solve_clearance_target`（返回 `(StatusCode, String)`），复用 clearance 未配置 503、来源不存在 404、非绝对 HTTPS 400、主机未在 `manifest.domains` 声明 400、求解失败 502 的校验；`refresh_clearance` 改为调用它再组装原响应，状态码与文案不变。
+- `src/warm.rs` 后台任务顺序求解每个 target，成功/失败均记录日志，失败跳过；每轮按最新脚本快照重新校验，热更新脚本被尊重。`warm -> api` 为单向依赖，任务随进程退出结束。
+- 新增 7 项 `warm` 单元测试（默认/显式间隔、空 targets、间隔越界、非 HTTPS/相对/无主机 URL、空来源、配置文件错误不回显内容）与 2 项 API 测试（拒绝未知来源/http/未声明主机且不联网；`spawn_json_server` 求解成功后轮询 `headers_for` 命中 `cf_clearance=token` 并断言收到 `POST /sandbox/sb_test/browser/solve`）。
+- 无新增 HTTP 路由，OpenAPI 不变。全量 Rust 426 项、Node 83 项、`cargo fmt --check`、Clippy（`-D warnings`）、`git diff --check` 通过。

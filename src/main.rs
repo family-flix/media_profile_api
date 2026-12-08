@@ -7,6 +7,7 @@ mod models;
 mod outer_browser;
 mod registry;
 mod runner;
+mod warm;
 mod wasm;
 mod xpath;
 
@@ -18,7 +19,7 @@ async fn main() -> Result<()> {
     let local_env = config::read_env_file(std::path::Path::new(".env"))?;
     let setting = |name: &str| env::var(name).ok().or_else(|| local_env.get(name).cloned());
     let port: u16 = setting("PORT").unwrap_or_else(|| "3201".into()).parse()?;
-    let host = setting("HOST").unwrap_or_else(|| "127.0.0.1".into());
+    let host = setting("HOST").unwrap_or_else(|| "0.0.0.0".into());
     let timeout_ms: u64 = setting("SCRIPT_TIMEOUT_MS")
         .unwrap_or_else(|| "15000".into())
         .parse()?;
@@ -54,6 +55,7 @@ async fn main() -> Result<()> {
         }
         _ => None,
     };
+    let clearance_enabled = clearance.is_some();
     let cookies = match setting("COOKIE_FILE").filter(|path| !path.trim().is_empty()) {
         Some(path) => Some(Arc::new(clearance::CookieJar::load(std::path::Path::new(
             path.trim(),
@@ -100,6 +102,29 @@ async fn main() -> Result<()> {
         .with_browser(browser.map(Arc::new))
         .with_outer_browser(outer_browser.map(Arc::new)),
     );
+    if let Some(path) = setting("CLEARANCE_WARM_FILE").filter(|path| !path.trim().is_empty()) {
+        if !clearance_enabled {
+            eprintln!(
+                "CLEARANCE_WARM_FILE is set but clearance is disabled (set SANDBROWSER_URL and SANDBROWSER_SANDBOX); skipping warm-up"
+            );
+        } else {
+            match warm::WarmConfig::load(std::path::Path::new(path.trim())) {
+                Ok(config) => {
+                    eprintln!(
+                        "clearance warm-up enabled: {} target(s) every {}s",
+                        config.targets.len(),
+                        config.interval_secs
+                    );
+                    warm::spawn(
+                        state.clone(),
+                        Duration::from_secs(config.interval_secs),
+                        config.targets,
+                    );
+                }
+                Err(error) => eprintln!("CLEARANCE_WARM_FILE disabled: {error:#}"),
+            }
+        }
+    }
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}"))
         .await
         .context("bind HTTP listener")?;

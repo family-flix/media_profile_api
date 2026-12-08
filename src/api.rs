@@ -852,6 +852,59 @@ struct ClearanceBody {
     url: String,
 }
 
+/// Validate that `source` may solve for `url` and run the sandbox browser to
+/// obtain the challenge cookies, caching them for the host. Errors are returned
+/// as `(status, message)` so callers outside this module (the warm-up task) can
+/// reuse the checks without exposing the private [`ApiError`] type.
+pub(crate) async fn solve_clearance_target(
+    state: &Arc<AppState>,
+    source: &str,
+    url: &str,
+) -> Result<crate::clearance::Credentials, (StatusCode, String)> {
+    let store = state.clearance.clone().ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "set SANDBROWSER_URL and SANDBROWSER_SANDBOX to enable clearance".to_string(),
+        )
+    })?;
+    let snapshot = snapshot(state).await.map_err(|error| (error.0, error.1))?;
+    let script = snapshot
+        .scripts
+        .iter()
+        .find(|script| script.manifest.id == source)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "source not found".to_string()))?;
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            "url must be an absolute HTTPS URL".to_string(),
+        )
+    })?;
+    let host = match (parsed.scheme(), parsed.host_str()) {
+        ("https", Some(host)) => host.to_string(),
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "url must be an absolute HTTPS URL".to_string(),
+            ));
+        }
+    };
+    if !script
+        .manifest
+        .domains
+        .iter()
+        .any(|domain| runner::host_allowed(&host, domain))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "url host is not declared by the source".to_string(),
+        ));
+    }
+    store
+        .solve(parsed.as_str())
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, format!("{error:#}")))
+}
+
 /// Solve a source's Cloudflare challenge in the sandbox browser and cache the
 /// resulting cookies for this host. Admin-only: it drives an external browser.
 async fn refresh_clearance(
@@ -860,39 +913,12 @@ async fn refresh_clearance(
     Json(body): Json<ClearanceBody>,
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &headers)?;
-    let store = state.clearance.clone().ok_or_else(|| {
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "set SANDBROWSER_URL and SANDBROWSER_SANDBOX to enable clearance".into(),
-        )
-    })?;
-    let snapshot = snapshot(&state).await?;
-    let script = snapshot
-        .scripts
-        .iter()
-        .find(|script| script.manifest.id == body.source)
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "source not found".into()))?;
-    let parsed = reqwest::Url::parse(body.url.trim())
-        .map_err(|_| bad("url must be an absolute HTTPS URL"))?;
-    let host = match (parsed.scheme(), parsed.host_str()) {
-        ("https", Some(host)) => host.to_string(),
-        _ => return Err(bad("url must be an absolute HTTPS URL")),
-    };
-    if !script
-        .manifest
-        .domains
-        .iter()
-        .any(|domain| runner::host_allowed(&host, domain))
-    {
-        return Err(bad("url host is not declared by the source"));
-    }
-    let credentials = store
-        .solve(parsed.as_str())
+    let credentials = solve_clearance_target(&state, &body.source, &body.url)
         .await
-        .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+        .map_err(|(status, message)| ApiError(status, message))?;
     Ok(ok(json!({
         "source": body.source,
-        "host": host,
+        "host": credentials.host,
         "user_agent": credentials.user_agent,
         "cookie_count": credentials.cookies.len(),
     })))
