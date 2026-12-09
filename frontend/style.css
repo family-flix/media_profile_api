@@ -85,6 +85,11 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .media-card:hover .poster-wrap { box-shadow: 0 5px 16px #1f3e3e23; }
 .media-card:hover .card-title { color: var(--accent); }
 .poster-image { width: 100%; height: 100%; display: block; object-fit: cover; }
+/* Some sources (r18.dev) supply one wide jacket that is a back|front wrap spread
+   with the front cover on the right half. Show the front cover (anchor right and
+   crop the back away) at full resolution instead of letterboxing the whole spread
+   inside the 2:3 frame. For a normal vertical poster this only trims a sliver. */
+.poster-image[data-n$="-poster-image"] { object-fit: cover; object-position: right center; }
 .poster-fallback { height: 100%; display: grid; place-items: center; color: #7b9191; background: #dce3e3; font-size: 45px; }
 .score { position: absolute; right: 7px; bottom: 7px; padding: 3px 6px; border-radius: 4px; background: #193030e8; color: #f3dfab; font-size: 11px; font-weight: 650; }
 .card-title { display: block; font-size: 14px; line-height: 1.5; font-weight: 550; margin-top: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -127,6 +132,13 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .cast-name { font-size: 11px; line-height: 1.5; margin: 0; }
 .cast-role { font-size: 10px; line-height: 1.5; color: var(--muted); margin: 3px 0 0; }
 .detail-links { display: flex; gap: 18px; margin-top: 22px; font-size: 12px; align-items: center; flex-wrap: wrap; }
+.detail-poster-zoomable { cursor: zoom-in; }
+.detail-poster-zoomable.is-open { cursor: zoom-out; }
+.detail-poster-zoomable:hover { box-shadow: 0 5px 16px #1f3e3e23; }
+.detail-poster-zoomable:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.detail-backdrop { margin: 20px 0 0; padding: 0; }
+.detail-backdrop[hidden] { display: none; }
+.detail-backdrop-image { display: block; width: 100%; height: auto; border-radius: 6px; background: #d5dede; }
 .detail-aliases { margin-top: 14px; }
 .detail-external-link { overflow-wrap: anywhere; }
 .detail-tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 16px; }

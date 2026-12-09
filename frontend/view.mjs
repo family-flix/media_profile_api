@@ -10,7 +10,9 @@ function node(tag, name, text, attributes = {}) {
 
 function safeURL(value) {
   try {
-    const url = new URL(value);
+    // Resolve relative paths (e.g. locally cached `/images/...`) against this
+    // origin; absolute image/page URLs pass through unchanged.
+    const url = new URL(value, location.origin);
     return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
@@ -408,6 +410,29 @@ export class MediaView {
     content.append(body);
     layout.append(poster, content);
     target.append(layout);
+    const backdropUrl = safeURL(item.backdrop_path);
+    if (backdropUrl) {
+      const spread = node("figure", "detail-backdrop", null, { class: "detail-backdrop", hidden: "" });
+      spread.append(node("img", "detail-backdrop-image", null, { src: backdropUrl, alt: "", class: "detail-backdrop-image", loading: "lazy", referrerpolicy: "no-referrer" }));
+      const toggleButton = node("button", "detail-backdrop-toggle", "查看前后展开大图", { type: "button", class: "text-button" });
+      const toggleSpread = () => {
+        const willOpen = spread.hidden;
+        spread.hidden = !willOpen;
+        poster.classList.toggle("is-open", willOpen);
+        poster.setAttribute("aria-expanded", String(willOpen));
+        toggleButton.textContent = willOpen ? "收起前后展开图" : "查看前后展开大图";
+      };
+      poster.classList.add("detail-poster-zoomable");
+      poster.setAttribute("role", "button");
+      poster.setAttribute("tabindex", "0");
+      poster.setAttribute("aria-expanded", "false");
+      poster.setAttribute("title", "查看前后展开大图");
+      poster.addEventListener("click", toggleSpread);
+      poster.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleSpread(); } });
+      toggleButton.addEventListener("click", toggleSpread);
+      actions.append(toggleButton);
+      target.append(spread);
+    }
     if (detail.data?.media_type === "tv") {
       const seasons = detail.data.seasons || [];
       const section = node("section", "seasons-section", null, { class: "seasons-section", "aria-label": "分季与分集" });

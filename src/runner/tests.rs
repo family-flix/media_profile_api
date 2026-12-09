@@ -7,6 +7,7 @@ mod douban;
 mod javdb;
 mod javlibrary;
 mod outer_browser;
+mod r18dev;
 mod search_not_found;
 mod stash_aebn;
 mod stash_altwolia;
@@ -63,10 +64,12 @@ mod xpath_bridge;
 type Mock = Box<dyn FnMut(&str, &FetchOptions) -> Result<Value>>;
 type BrowserMock = Box<dyn FnMut(&str, &str) -> Result<Value>>;
 type CdpMock = Box<dyn FnMut(&str, &str, &str) -> Result<Value>>;
+type SqlMock = Box<dyn FnMut(&str, &str) -> Result<Value>>;
 thread_local! {
     static FETCH: RefCell<Option<Mock>> = RefCell::new(None);
     static BROWSER: RefCell<Option<BrowserMock>> = RefCell::new(None);
     static CDP: RefCell<Option<CdpMock>> = RefCell::new(None);
+    static SQL: RefCell<Option<SqlMock>> = RefCell::new(None);
 }
 
 pub(super) fn mock_fetch(url: &str, options: &FetchOptions) -> Option<Result<Value>> {
@@ -86,6 +89,14 @@ pub(super) fn mock_cdp(method: &str, params: &str, session: &str) -> Option<Resu
         mock.borrow_mut()
             .as_mut()
             .map(|cdp| cdp(method, params, session))
+    })
+}
+
+pub(super) fn mock_sql(sql: &str, params: &str) -> Option<Result<Value>> {
+    SQL.with(|mock| {
+        mock.borrow_mut()
+            .as_mut()
+            .map(|handler| handler(sql, params))
     })
 }
 
@@ -144,6 +155,20 @@ fn fixture_fetch_browser_run(
     result
 }
 
+/// Run a bundled script whose SQL queries are answered by `sql`. The mock
+/// receives the raw query text and its JSON parameter array.
+fn fixture_sql_run(
+    id: &str,
+    operation: &str,
+    input: Value,
+    sql: impl FnMut(&str, &str) -> Result<Value> + 'static,
+) -> Result<Value> {
+    SQL.with(|mock| *mock.borrow_mut() = Some(Box::new(sql)));
+    let result = run(&script(id), operation, input, Duration::from_secs(2));
+    SQL.with(|mock| *mock.borrow_mut() = None);
+    result
+}
+
 fn set_browser_mock(mock: Option<BrowserMock>) {
     BROWSER.with(|slot| *slot.borrow_mut() = mock);
 }
@@ -161,7 +186,7 @@ fn all_bundled_modules_compile_and_validate() {
     let registry = crate::registry::Registry::new(PathBuf::from("scripts")).unwrap();
     let snapshot = registry.snapshot().unwrap();
     assert!(snapshot.errors.is_empty(), "{:?}", snapshot.errors);
-    assert_eq!(snapshot.scripts.len(), 628);
+    assert_eq!(snapshot.scripts.len(), 630);
     for script in &snapshot.scripts {
         let expected = match script.manifest.id.as_str() {
             "tmdb" => 100,
@@ -176,7 +201,7 @@ fn all_bundled_modules_compile_and_validate() {
             .iter()
             .filter(|s| s.manifest.category == "adult")
             .count(),
-        618
+        619
     );
 }
 

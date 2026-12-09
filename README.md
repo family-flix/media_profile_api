@@ -105,7 +105,7 @@ curl 'http://127.0.0.1:3201/scripts'
 
 搜索和详情使用 [TMDB 风格的统一数据结构](docs/schema.md)，由 Rust 强类型校验。电影使用 `title / original_title / release_date`，剧集使用 `name / original_name / first_air_date`，独立视频为 `media_type: "video"` 扩展。简介为 `overview`，图片为 `poster_path / backdrop_path`，演员为 `credits.cast`。剧集详情内包含 `seasons[].episodes`，分集使用 `name`、`episode_number`、`season_number`、`air_date`、`still_path`、`runtime`（分钟）。
 
-缺失评分、日期、季号等标量返回 `null`；来源 ID 仍为字符串，图片路径为完整 URL。聚合接口尚未汇总可直接合并的全量计数（TMDB 还会过滤人物结果），所以 `total_results / total_pages` 为 `null`，`returned_results` 仅为本页合并数量。优酷未提供目录的提示放入详情 `warnings`，未上映作品可返回空 `seasons`。提供官网资料和链接，不代理视频或解除播放权限。
+缺失评分、日期、季号等标量返回 `null`；来源 ID 仍为字符串，图片路径默认是完整 URL（启用本地图片缓存后，详情接口会把图片下载到本地并改写为同源路径，见下文“本地图片缓存”）。聚合接口尚未汇总可直接合并的全量计数（TMDB 还会过滤人物结果），所以 `total_results / total_pages` 为 `null`，`returned_results` 仅为本页合并数量。优酷未提供目录的提示放入详情 `warnings`，未上映作品可返回空 `seasons`。提供官网资料和链接，不代理视频或解除播放权限。
 
 **字段迁移：**搜索的 `data.list` 已改为 `data.results`；旧 `url / cover / description / type / actors / order / published` 分别改为 `homepage / poster_path / overview / media_type / credits.cast / episode_number / air_date`，旧脚本与调用方需要同步更新。
 
@@ -123,15 +123,19 @@ curl 'http://127.0.0.1:3201/scripts'
 | 短剧 | `hongguo` | series_id |
 | 影视资料 | `tmdb` | movie:电影ID 或 tv:剧集ID，例如 movie:550、tv:1399 |
 | 影视资料 | `douban_movie` | movie:电影ID 或 tv:剧集ID，例如 movie:3541415、tv:2373195；搜索电影与电视剧 |
+| 影视资料 | `douban_mobile` | movie:电影ID 或 tv:剧集ID，例如 movie:1292052、tv:34874646；手机端接口，搜索电影与电视剧并按页返回 |
 | 音乐 | `douban_music` | music:条目ID，例如 music:27077263；搜索专辑 |
 | 书籍 | `douban_book` | book:条目ID，例如 book:1084336；搜索图书 |
 | 成人影视 | `avmoo`、`javbus`、`javlibrary`、`jabletv`、`pornhub`、`xvideos`、`youporn`、`redtube`、`tube8`、`eporner` | 搜索返回的站内路径，含查询参数时须 URL 编码 |
 | 社区详情来源 | `javdb`（成人分类） | 搜索返回的 /v/站内ID，也接受对应的 JavDB 完整 URL |
 | 社区 URL/片段来源 | `stash_10musume`、`stash_1pondo`（成人分类） | 仅支持 `GET /details/url` 与 `POST /fragment`，不提供搜索 |
+| 成人影视（数据库） | `r18dev`（成人分类） | 搜索返回的 content_id；也接受 r18.dev 详情 URL 或 JAV 番号（如 `ABP-123`），需 `SQL_DATABASE_URL` 并导入 r18.dev dump |
 
-豆瓣三个来源声明 `default_enabled: false`，默认不参与聚合；需显式传入 `sources=douban_movie`、`sources=douban_music` 或 `sources=douban_book` 调用。豆瓣匿名搜索不分页，`page>1` 返回空列表。
+豆瓣四个来源声明 `default_enabled: false`，默认不参与聚合；需显式传入 `sources=douban_movie`、`sources=douban_mobile`、`sources=douban_music` 或 `sources=douban_book` 调用。`douban_movie`/`douban_music`/`douban_book` 走匿名建议接口，只有首页；`douban_mobile` 走手机端搜索接口，按 `page` 以 20 条分页。
 
 成人来源默认不参与聚合。可以指定 `sources=javbus,eporner`，或传 `include_adult=true` 搜索全部已安装来源。成人来源通过静态页面的影片卡片和 JSON-LD / Open Graph / 页面字段提取资料。
+
+`r18dev` 不访问在线接口：它通过受控的只读 `__sql` 宿主桥接查询本地 PostgreSQL 中导入的 r18.dev 每周 CC0 dump，支持关键词搜索、按 content_id/番号获取详情，以及 `details/url` 与 `fragment`（番号映射）。需设置 `SQL_DATABASE_URL` 并先导入 dump（见[验证日志](docs/validation.md)）；未配置时该来源会报告“SQL bridge is not configured”。运行时长为 dump 的 `runtime_mins`（分钟）换算成秒（缺失时为 `null`）；封面统一取 `pics.dmm.co.jp` 的 `pl` 大图（每个作品仅一张 jacket，方向因片而异，`backdrop_path` 留空）。该来源还声明演员能力：`performer.search`（`GET /performer/search?sources=r18dev&keyword=<姓名>`）按姓名搜索 `derived_actress`，以及 `performer.works`（`GET /performer/works?source=r18dev&id=<演员ID或姓名>&page=<n>`）分页列出该演员作品，每页 20 条、按发行日期倒序，id 取自 `performer.search` 返回的演员 ID。
 
 Eporner 和 Pornhub 的网页搜索会用 HTTP 404 表示无匹配。脚本仅在命中各站明确的空搜索页标记时返回空列表，不把推荐卡片当作结果；普通错误路径、无法识别的 404、验证页和详情 404 仍报告来源错误。
 
@@ -218,6 +222,16 @@ python3 -c 'import json,pathlib; print(json.dumps({"source":pathlib.Path("script
 | `CDP_URL` | 未设置 | 直连 CDP WebSocket 地址（`ws://`/`wss://`），优先于 `SANDBROWSER_*`；仅用于渲染，不提供 Cloudflare solve |
 | `CDP_TOKEN` | 未设置 | 直连 CDP 时附加的 Bearer 令牌（可选） |
 | `CLEARANCE_WARM_FILE` | 未设置 | 定时预热 Cloudflare 的 JSON 配置路径；需同时启用 `SANDBROWSER_*`，见[定时预热 Cloudflare](#定时预热-cloudflare) |
+| `IMAGE_CACHE_DIR` | 未设置 | 详情图片本地缓存目录；设置后详情接口下载图片并改写为同源 `/images/{file}`，见[本地图片缓存](#本地图片缓存) |
+
+### 本地图片缓存
+
+设置 `IMAGE_CACHE_DIR`（例如 `.local/images`）后，`/details`、`/details/url`、`/fragment` 以及演员/图库/图片详情接口会把响应中的图片字段（`poster_path`、`backdrop_path`、`credits.*.profile_path`、`production_companies[].logo_path`、`seasons[].poster_path`、`seasons[].episodes[].still_path`、演员/图库/图片的 `image`）下载到该目录，并把字段改写为同源相对路径 `/images/{file}`，由服务通过 `GET /images/{file}` 返回。适合封面所在 CDN 拒绝外链或访问受限的场景。
+
+- 文件名是源 URL 的确定性哈希，同一 URL 只下载一次；已有缓存直接复用。
+- 下载尽力而为：失败时保留原始远程 URL，不会让详情请求失败；单张上限 20 MiB，每响应最多缓存 24 张。
+- 仅在详情类接口触发；搜索/作品列表返回的海报仍是远程 URL，避免一次搜索触发大量下载。
+- 仅当请求该服务的主机可访问图片时才暴露相对路径；非浏览器调用方需自行拼接服务地址。
 
 ### 浏览器验证（Cloudflare）
 

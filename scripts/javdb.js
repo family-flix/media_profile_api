@@ -64,9 +64,12 @@ function names(block) {
 function duration(block) {
   const text = value(block);
   if (!text) return null;
-  const match = /^(\d{1,4})\s*(?:分(?:鐘|钟)?|mins?\.?|minutes?)?$/i.exec(text);
-  if (!match) throw new Error("JavDB returned an invalid duration in minutes");
-  return Number(match[1]);
+  // JavDB renders minutes like "150 分鍾" — it uses 鍾 (U+937E), not the 鐘/钟 the old regex
+  // accepted, so parse leniently: accept any of the common glyphs, else fall back to the first
+  // integer. A cosmetic unit change must never fail the whole details request.
+  const match = /^(\d{1,4})\s*(?:分[钟鐘鍾]?|mins?\.?|minutes?)?$/i.exec(text);
+  const leading = match ? Number(match[1]) : Number((/(\d{1,4})/.exec(text) || [])[1]);
+  return Number.isFinite(leading) ? leading : null;
 }
 
 export async function details(ctx) {

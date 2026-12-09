@@ -3,10 +3,12 @@ mod apidocs;
 mod browser;
 mod clearance;
 mod config;
+mod images;
 mod models;
 mod outer_browser;
 mod registry;
 mod runner;
+mod sql;
 mod warm;
 mod wasm;
 mod xpath;
@@ -88,6 +90,16 @@ async fn main() -> Result<()> {
         Duration::from_millis(timeout_ms),
     )?;
     let directory = PathBuf::from(setting("SCRIPTS_DIR").unwrap_or_else(|| "scripts".into()));
+    let sql = setting("SQL_DATABASE_URL")
+        .filter(|url| !url.trim().is_empty())
+        .map(|url| Arc::new(sql::SqlSettings { url }));
+    // When a directory is configured, detail responses download their images
+    // there and rewrite the fields to same-origin `/images/{file}` paths.
+    let images = setting("IMAGE_CACHE_DIR")
+        .filter(|dir| !dir.trim().is_empty())
+        .map(|dir| images::ImageCache::new(PathBuf::from(dir.trim()), Duration::from_secs(15)))
+        .transpose()?
+        .map(Arc::new);
     let state = Arc::new(
         api::AppState::new(
             directory,
@@ -100,7 +112,9 @@ async fn main() -> Result<()> {
         .with_clearance(clearance)
         .with_cookies(cookies)
         .with_browser(browser.map(Arc::new))
-        .with_outer_browser(outer_browser.map(Arc::new)),
+        .with_outer_browser(outer_browser.map(Arc::new))
+        .with_sql(sql)
+        .with_images(images),
     );
     if let Some(path) = setting("CLEARANCE_WARM_FILE").filter(|path| !path.trim().is_empty()) {
         if !clearance_enabled {

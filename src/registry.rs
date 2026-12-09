@@ -17,7 +17,9 @@ pub type Capabilities = BTreeMap<String, Vec<String>>;
 
 pub fn allowed_operations(resource: &str) -> Option<&'static [&'static str]> {
     match resource {
-        "media" | "performer" => Some(&["search", "details", "url", "fragment"]),
+        "media" => Some(&["search", "details", "url", "fragment"]),
+        // `works` lists a performer's media (paginated); it is performer-only.
+        "performer" => Some(&["search", "details", "url", "fragment", "works"]),
         "gallery" | "image" => Some(&["details", "url", "fragment"]),
         _ => None,
     }

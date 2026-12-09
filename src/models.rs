@@ -727,6 +727,9 @@ pub fn normalize_resource(
             }
             Ok(serde_json::to_value(items)?)
         }
+        // A performer's works are a paginated list of media summaries, so they
+        // share the media search validation path.
+        "performer" if operation == "works" => normalize(output, "search", manifest),
         "performer" => {
             let mut details: PerformerDetails =
                 serde_json::from_value(output).context("invalid performer details schema")?;

@@ -78,6 +78,13 @@ export function wasm_run(module, input = "", options = {}) {
   return unwrap(__wasm(source, stdin, JSON.stringify(options)));
 }
 
+// Run a read-only SQL query against the configured PostgreSQL bridge. Parameters
+// are bound positionally ($1..) and returned rows come back as plain objects.
+export function sql_query(sql, params = []) {
+  const list = Array.isArray(params) ? params : [params];
+  return unwrap(__sql(String(sql), JSON.stringify(list)));
+}
+
 export const Result = {
   Ok: data => ({ data, error: null }),
   Err: (error, code = "UPSTREAM_INVALID_RESPONSE") => ({ data: null, error: { message: String(error?.message || error), code } }),

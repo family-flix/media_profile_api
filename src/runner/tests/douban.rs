@@ -323,6 +323,7 @@ fn douban_scripts_declare_upstream_hosts() {
         ("douban_movie", "movie.douban.com"),
         ("douban_music", "www.douban.com"),
         ("douban_book", "book.douban.com"),
+        ("douban_mobile", "m.douban.com"),
     ];
     for (id, search_host) in cases {
         let manifest = script(id).manifest;
@@ -335,4 +336,208 @@ fn douban_scripts_declare_upstream_hosts() {
         assert_eq!(manifest.category, "video");
         assert!(!manifest.default_enabled, "Douban sources are opt-in");
     }
+}
+
+#[test]
+fn douban_mobile_search_maps_movie_and_tv_from_rexxar() {
+    let payload = json!({
+        "banned": "",
+        "subjects": {
+            "items": [
+                {
+                    "layout": "subject",
+                    "target_type": "tv",
+                    "target_id": "34874646",
+                    "type_name": "电视剧",
+                    "target": {
+                        "id": "34874646",
+                        "title": "繁花",
+                        "card_subtitle": "中国大陆 / 剧情 爱情 / 王家卫 / 胡歌 马伊琍",
+                        "cover_url": "https://qnmob3-sign.doubanio.com/view/photo/large/public/p2902705337.jpg",
+                        "rating": {"count": 566223, "value": 8.7},
+                        "year": "2023",
+                        "uri": "douban://douban.com/tv/34874646"
+                    }
+                },
+                {
+                    "layout": "subject",
+                    "target_type": "movie",
+                    "target_id": "3541415",
+                    "type_name": "电影",
+                    "target": {
+                        "id": "3541415",
+                        "title": "盗梦空间",
+                        "card_subtitle": "美国 英国 / 剧情 科幻 / 克里斯托弗·诺兰 / 莱昂纳多",
+                        "cover_url": "https://qnmob3-sign.doubanio.com/view/photo/large/public/p513344864.jpg",
+                        "rating": {"count": 2100000, "value": 9.4},
+                        "year": "2010",
+                        "uri": "douban://douban.com/movie/3541415"
+                    }
+                }
+            ]
+        }
+    });
+    let result = fixture_run(
+        "douban_mobile",
+        "search",
+        json!({"keyword": "繁花", "page": 1}),
+        move |url, options| {
+            assert_eq!(
+                url,
+                "https://m.douban.com/rexxar/api/v2/search/subjects?q=%E7%B9%81%E8%8A%B1&type=movie&count=20&start=0"
+            );
+            assert!(
+                options
+                    .headers
+                    .get("User-Agent")
+                    .is_some_and(|value| value.contains("iPhone"))
+            );
+            Ok(response(payload.clone()))
+        },
+    )
+    .unwrap();
+    let items = result.as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["id"], "tv:34874646");
+    assert_eq!(items[0]["media_type"], "tv");
+    assert_eq!(items[0]["name"], "繁花");
+    assert_eq!(items[0]["year"], 2023);
+    assert_eq!(items[0]["vote_average"], 8.7);
+    assert_eq!(items[0]["vote_count"], 566223);
+    assert_eq!(
+        items[0]["homepage"],
+        "https://movie.douban.com/subject/34874646/"
+    );
+    assert_eq!(
+        items[0]["poster_path"],
+        "https://qnmob3-sign.doubanio.com/view/photo/large/public/p2902705337.jpg"
+    );
+    assert_eq!(items[1]["id"], "movie:3541415");
+    assert_eq!(items[1]["media_type"], "movie");
+    assert_eq!(items[1]["title"], "盗梦空间");
+    assert_eq!(items[1]["year"], 2010);
+    assert_eq!(items[1]["vote_average"], 9.4);
+}
+
+#[test]
+fn douban_mobile_search_pages_via_start_offset() {
+    let result = fixture_run(
+        "douban_mobile",
+        "search",
+        json!({"keyword": "王家卫", "page": 2}),
+        move |url, _| {
+            assert_eq!(
+                url,
+                "https://m.douban.com/rexxar/api/v2/search/subjects?q=%E7%8E%8B%E5%AE%B6%E5%8D%AB&type=movie&count=20&start=20"
+            );
+            Ok(response(json!({"subjects": {"items": []}})))
+        },
+    )
+    .unwrap();
+    assert_eq!(result.as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn douban_mobile_details_maps_credits_and_runtime() {
+    let payload = json!({
+        "id": "1292052",
+        "title": "肖申克的救赎",
+        "original_title": "The Shawshank Redemption",
+        "url": "https://movie.douban.com/subject/1292052/",
+        "cover_url": "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2936346968.jpg",
+        "intro": "一场谋杀案使银行家安迪蒙冤入狱。",
+        "year": "1994",
+        "pubdate": ["1994-09-10(美国)"],
+        "genres": ["剧情", "犯罪"],
+        "durations": ["142分钟"],
+        "rating": {"value": 9.7, "count": 3370494},
+        "directors": [{"name": "弗兰克·德拉邦特"}],
+        "actors": [{"name": "蒂姆·罗宾斯"}, {"name": "摩根·弗里曼"}],
+    });
+    let result = fixture_run(
+        "douban_mobile",
+        "details",
+        json!({"id": "movie:1292052"}),
+        move |url, options| {
+            assert_eq!(
+                url,
+                "https://m.douban.com/rexxar/api/v2/movie/1292052?for_mobile=1"
+            );
+            assert!(
+                options
+                    .headers
+                    .get("User-Agent")
+                    .is_some_and(|value| value.contains("iPhone"))
+            );
+            Ok(response(payload.clone()))
+        },
+    )
+    .unwrap();
+    assert_eq!(result["media_type"], "movie");
+    assert_eq!(result["title"], "肖申克的救赎");
+    assert_eq!(result["original_title"], "The Shawshank Redemption");
+    assert_eq!(result["release_date"], "1994-09-10");
+    assert_eq!(result["year"], 1994);
+    assert_eq!(result["runtime"], 142);
+    assert_eq!(result["vote_average"], 9.7);
+    assert_eq!(result["genres"][1]["name"], "犯罪");
+    assert_eq!(result["credits"]["cast"][0]["name"], "蒂姆·罗宾斯");
+    assert_eq!(result["credits"]["crew"][0]["job"], "Director");
+}
+
+#[test]
+fn douban_mobile_details_maps_tv_without_runtime() {
+    let payload = json!({
+        "id": "34874646",
+        "title": "繁花",
+        "original_title": "",
+        "url": "https://movie.douban.com/subject/34874646/",
+        "cover_url": "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2902705337.jpg",
+        "intro": "十里洋场，雪月风花。",
+        "year": "2023",
+        "pubdate": ["2023-12-27(中国大陆)"],
+        "genres": ["剧情", "爱情"],
+        "durations": ["46分钟"],
+        "rating": {"value": 8.7, "count": 566223},
+        "directors": [{"name": "王家卫"}],
+        "actors": [{"name": "胡歌"}, {"name": "马伊琍"}],
+    });
+    let result = fixture_run(
+        "douban_mobile",
+        "details",
+        json!({"id": "tv:34874646"}),
+        move |url, _| {
+            assert_eq!(
+                url,
+                "https://m.douban.com/rexxar/api/v2/tv/34874646?for_mobile=1"
+            );
+            Ok(response(payload.clone()))
+        },
+    )
+    .unwrap();
+    assert_eq!(result["media_type"], "tv");
+    assert_eq!(result["name"], "繁花");
+    assert_eq!(result["first_air_date"], "2023-12-27");
+    assert_eq!(result["seasons"].as_array().unwrap().len(), 0);
+    assert!(result.get("runtime").is_none());
+}
+
+#[test]
+fn douban_mobile_details_reject_bad_ids_and_error_payloads() {
+    assert!(
+        fixture_run(
+            "douban_mobile",
+            "details",
+            json!({"id": "12345"}),
+            |_, _| panic!("invalid id must not fetch")
+        )
+        .is_err()
+    );
+    let result = fixture_run(
+        "douban_mobile",
+        "details",
+        json!({"id": "movie:1292052"}),
+        move |_, _| Ok(response(json!({"code": 1, "msg": "not found"}))),
+    );
+    assert!(result.is_err());
 }

@@ -1268,3 +1268,68 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - `src/warm.rs` 后台任务顺序求解每个 target，成功/失败均记录日志，失败跳过；每轮按最新脚本快照重新校验，热更新脚本被尊重。`warm -> api` 为单向依赖，任务随进程退出结束。
 - 新增 7 项 `warm` 单元测试（默认/显式间隔、空 targets、间隔越界、非 HTTPS/相对/无主机 URL、空来源、配置文件错误不回显内容）与 2 项 API 测试（拒绝未知来源/http/未声明主机且不联网；`spawn_json_server` 求解成功后轮询 `headers_for` 命中 `cf_clearance=token` 并断言收到 `POST /sandbox/sb_test/browser/solve`）。
 - 无新增 HTTP 路由，OpenAPI 不变。全量 Rust 426 项、Node 83 项、`cargo fmt --check`、Clippy（`-D warnings`）、`git diff --check` 通过。
+
+## 豆瓣手机端来源 douban_mobile（2026-12-09）
+
+- 新增 `scripts/douban_mobile.js`（`category:video`、`default_enabled:false`、`domains:["m.douban.com"]`）。搜索走手机端 rexxar `GET /rexxar/api/v2/search/subjects`，`start=(page-1)*20&count=20` 分页，`type=movie` 同时返回电影与电视剧；`subjects.items[].target_type`（`tv`/`movie`）直接区分类型，`target` 提供标题、海报、评分、年份。详情走 `GET /rexxar/api/v2/{tv|movie}/<id>?for_mobile=1`，复用 `movie:<id>`/`tv:<id>` ID 约定，映射简介、评分、季/上映日期、类型、演职员与（电影的）片长。
+- 搜索/详情均使用 iPhone UA 与 `m.douban.com` Referer；匿名桌面页会把客户端导向反爬页，故统一走手机端接口。搜索结果摘要附带 `vote_average`/`vote_count`。
+- 新增 5 项 `src/runner/tests/douban.rs` 测试（rexxar 搜索映射电影+剧集、`start` 分页、电影详情、剧集详情无片长、非法 ID 与错误响应报错），并把 `douban_scripts_declare_upstream_hosts` 覆盖到新来源。`all_bundled_modules_compile_and_validate` 计数更新为 629。
+- 全量 Rust 431 项、Node 83 项、`cargo clippy -D warnings` 通过；本机热更新后 `sources=douban_mobile&keyword=繁花` 返回 20 条，`source=douban_mobile&id=tv:34874646` 与 `id=movie:1292052` 详情解析正确。（注：`javdb` 一项测试因工作区已有的未提交 `scripts/javdb.js`/`src/runner.rs` 改动失败，与本次无关。）
+
+## r18dev 数据库来源与只读 SQL 桥接（2026-12-09）
+
+- 新增通用只读宿主桥接 `__sql`（`src/sql.rs` + `src/runner.rs`）与 `@media/core` 的 `sql_query(sql, params)` 辅助。QuickJS 脚本本身无文件系统/数据库访问，桥接是让脚本查询本地 PostgreSQL 的唯一途径。
+- 三层只读防护：`validate_query` 仅接受单条 `SELECT`/`WITH`（去掉单个结尾分号、拒绝内部分号与非读语句）；连接会话执行 `SET default_transaction_read_only = on`；语句经扩展协议单条执行、参数按 `$1..` 绑定（行值经 `SELECT to_jsonb(__r)::text AS __row FROM (<sql>) __r` 类型无关地回传为 JSON）。SQL 调用每次执行上限 64 条，每个脚本调用懒打开一个连接并复用。
+- `Cargo.toml` 新增 `postgres = { version = "0.19", default-features = false }`（同步客户端、`NoTls`，仅支持本地/docker PG；需要 TLS 的服务器不支持）。`Cargo.lock` 已更新（postgres 0.19.15 / tokio-postgres 0.7.19）。
+- 新增 `scripts/r18dev.js`（`category:adult`、`default_enabled:false`、`domains:["r18.dev"]`，从不真正抓取），声明 `media: search/details/url/fragment`。搜索按 `title_ja/title_en ILIKE` 与 `UPPER(dvd_id)` 命中 `derived_video`，按 `content_id` 去重、以 `LIMIT page*20`（上限 300）后切片 20 条；详情经 `resolve_content_id`（r18 `id=`/dmm `cid=` URL、content_id、或 JAV 番号查 `dvd_id`）落到 `scene_by_content_id`，联表 `machine_translation` 做标题/简介英文回退，聚合演员/导演/分类/片商/发行方与 DMM 封面；`url`/`fragment` 复用番号解析。时长取 dump 的 `runtime_mins`（分钟）换算成秒（详见 2026-12-09 修正小节）。
+- 配置：`src/main.rs` 读取 `SQL_DATABASE_URL`（非空才启用），经 `AppState::with_sql` 注入 `RunServices`；`.env.example` 增加注释示例。未配置时来源报“SQL bridge is not configured; set SQL_DATABASE_URL”。
+- 导入 dump（用户周期性手动执行，数据为 CC0）：
+
+  ```bash
+  # 下载 r18.dev 每周 dump（latest），导入本地 PostgreSQL
+  createdb r18
+  curl -L -o r18.sql.gz https://r18.dev/dumps/latest
+  zcat r18.sql.gz | psql r18
+  # 启动服务前设置：
+  #   SQL_DATABASE_URL=postgres://postgres:postgres@localhost:5432/r18
+  ```
+
+- 新增测试：`src/sql.rs` 2 项 `validate_query` 单元测试（接受 select/with、剥离结尾分号；拒绝写语句/空/多语句）；`src/runner/tests.rs` 新增 `mock_sql`/`fixture_sql_run`（分支于 SQL 子串并断言参数）；`src/runner/tests/r18dev.rs` 6 项（搜索去重与摘要映射、按 content_id 详情+翻译回退+演职员/分类/双片商、r18 path URL 详情、按番号解析 url、片段按 `catalog_number`、缺记录报错）。`all_bundled_modules_compile_and_validate` 计数更新为 630（成人 619）。`src/runtime/core.test.mjs` 新增 2 项 `sql_query` 测试（编码参数并解包信封、传播宿主错误）。
+- 全量 Rust 439 项（438 通过，1 项 `javdb` 因工作区已有的未提交 `scripts/javdb.js` 改动失败，与本次无关）、Node 85 项、`cargo fmt --check`、Clippy（`-D warnings`）通过。本环境未导入真实 dump，端到端查询（`GET /search?sources=r18dev&keyword=...`、`/details`、`/details/url`、`/fragment`）需在有本地库的环境手动验证。
+
+## r18dev 封面主机与时长修正（2026-12-09）
+
+- **封面主机**：`scripts/r18dev.js` 的 `jacket()` 原先对 `digital`/`mono` 用 `awsimgsrc.dmm.com/dig/`，但该主机对 `mono` 标题 404（如 1gar016），只镜像部分 `digital`。现统一改用 `https://pics.dmm.co.jp/<raw path>.jpg`（digital/mono/rental 均可访问；ebook 路径两主机都 302 到 `now_printing`，不可用）。`jacket()` 去掉 `service_code` 参数与 `^adult/` 剥离分支（dump 中真实路径不以 `adult/` 开头）。
+- **封面/海报只有一张**：dump 中每个作品只有一个 `jacket_full_url`（`pl` 大图）加 `jacket_thumb_url`（`ps` 缩略），没有独立的“竖版封面 + 横版前后展开”两套高质量图。`pl` 的方向随作品而定：mono 多为横版 800×537（前后展开），digital 单体多为竖版 548×800，digital 合集可能为横版。因此无法拆成两张高清图，`poster_path` 保留这张大图（后来 `backdrop_path` 也复用同一张 `pl` 大图，见下节“详情展开图与演职员”）。
+- **前端显示正封面**：`pl` 前后展开是“左=封底、右=封面”（居中为书脊），三例实测一致（ipx00359、1gar016、rki00178）。故 `frontend/style.css` 改为 `.poster-image[data-n$="-poster-image"] { object-fit: cover; object-position: right center; }`：右锚点裁切只显示右半=正封面（裁切后约 360×538，比例 0.669≈2:3，几乎无变形），全分辨率展示且不会出现整张前后展开；普通竖版海报只裁掉约 2–3% 的左边，演员头像/剧照不受影响（选择器用 `data-n`，因 `node()` 设的是 `dataset.n`）。
+- **时长**：`derived_video` 实际含 `runtime_mins INTEGER` 列（此前“dump 无时长字段”的判断有误）。`scene_by_content_id` 主查询新增 `v.runtime_mins`，输出 `runtime: runtime_mins ? runtime_mins * 60 : null`；`src/runner/tests/r18dev.rs` 的 `scene_video` 增第 5 参并断言 `runtime == 7380`（123 分钟）。实测：100tv00031=13min→780s、rki00178=958min→57480s、1gar016=120min→7200s。
+- 6 项 `r18dev` 测试、`cargo fmt --check`、Node 85 项通过；本机热更新（`.js` 改后重启进程即可，无需重编译）后对真实 dump 验证封面 200 与 runtime 秒值正确。
+
+## r18dev 详情展开图与演职员（2026-12-09）
+
+- `scripts/r18dev.js` 的 `scene_by_content_id` 现同时输出 `backdrop_path`，与 `poster_path` 同一张 `pl` 大图（`item()` 内置 `absolute()` 解析，正好可复用）。语义：`poster_path` 在前端按右半裁切显示正封面，`backdrop_path` 用于详情页展示完整前后展开。
+- `frontend/view.mjs` 的 `renderDetail`：当 `item.backdrop_path` 存在时，把详情海报设为可点击（`role=button`、`tabindex=0`、`title/aria-expanded`、Enter/Space 键支持），并在 `detail-links` 增加「查看前后展开大图」按钮；点击切换下方全宽 `<figure class="detail-backdrop">`（`<img>` 按自身宽高比自然展示，不裁切）。切换同步按钮文案（查看/收起）与海报 `aria-expanded`。
+- `frontend/style.css` 新增 `.detail-poster-zoomable`（zoom-in/out 光标、hover 阴影、focus-visible 描边）、`.detail-backdrop`/`[hidden]`、`.detail-backdrop-image`（`width:100%;height:auto`，不套用 `object-fit`）。
+- 演职员：详情弹窗本已渲染 `credits.cast` 横向条（头像或首字占位 + 姓名 + 角色，无图的 r18dev 演员显示首字），本次无需改动；`ipx00359` 实测 cast 为 `Nanami Misaki`，`backdrop_path` 已填充。
+- `src/runner/tests/r18dev.rs` 详情测试新增 `backdrop_path == https://pics.dmm.co.jp/sample/abp00123.jpg` 断言。6 项 r18dev 测试、`cargo fmt --check`、Node 85 项通过；重建（前端为 `include_str!` 嵌入）并重启后，`/details?source=r18dev&id=ipx00359` 返回 `backdrop_path` 非空、CSS 与 view.mjs 已更新。
+
+## r18dev 演员搜索与作品列表（2026-12-09）
+
+- **新能力**：`scripts/r18dev.js` 声明 `capabilities: { media: [...], performer: ["search", "works"] }`。
+  - `performer_search(ctx)`：按关键词 ILIKE 匹配 `derived_actress` 的 `name_kanji`/`name_romaji`/`name_kana`，每页 20，返回 `PerformerSummary`（`id` = `derived_actress.id`；`name` = 罗马字优先；`aliases` = 其余非重复姓名；`urls` = `https://r18.dev/videos/vod/movies/list/?id=<id>&type=actress`；`image` = `https://awsimgsrc.dmm.com/dig/mono/actjpgs/<image_url>`，实测该主机 HEAD 返回 405 但 GET 正常）。
+  - `performer_works(ctx)`：`JOIN derived_video_actress va` + `derived_video v`，`ORDER BY COALESCE(va.release_date, v.release_date) DESC NULLS LAST`，`LIMIT 20 OFFSET (page-1)*20`，输出 `MediaSummary`。`ctx.id` 为纯数字时直接当 `derived_actress.id`，否则按姓名回退查 id。
+- **契约层**：`src/registry.rs` 的 `allowed_operations` 为 `performer` 增加 `works`；`src/models.rs` 的 `normalize_resource` 新增 `"performer" if operation == "works"` 分支，复用 `normalize(..., "search", ...)` 校验为 `MediaSummary[]`；`src/api.rs` 新增 `GET /performer/works`（及 `/api/v1` 别名），参数 `source`（别名 `platform`/`sources`）、`id`、`page`（1..=50），返回 `{page, returned_results, results, total_results:null, total_pages:null, source, source_version, elapsed_ms}`。
+- **SQL 桥类型坑**：`__sql` 将 JSON 数字绑定为 `i64`，而 `derived_video_actress.actress_id` 是 `int4`，直接 `actress_id = $1` 会报 `cannot convert between the Rust type i64 and the Postgres type int4`。改为 `va.actress_id::bigint = $1`（列侧向上转型，`$1` 仍按 `int8` 推断）后正常。
+- **测试**：`src/runner/tests/r18dev.rs` 新增 4 项（演员搜索结果映射、按演员 ID 分页 works、按姓名解析后 works、未知姓名返回空），共 10 项 r18dev。全量 `cargo test --locked`：442 通过、1 项 `javdb` 失败（工作区已有的未提交 `scripts/javdb.js` 改动所致，与本次无关）；`cargo fmt --check`、Clippy（`-D warnings`）通过；Node 85 项通过。
+- **真机验证**（本机 `pg_a9c874e54eb1`，重启重建后的服务）：`GET /performer/search?sources=r18dev&keyword=岬` 返回演员（含头像/别名/站内 URL，`source=r18dev`、`adult=true`）；`GET /performer/works?source=r18dev&id=1041833&page=1|2` 各 20 条、按发行日期倒序且两页不重复；传姓名 `id=Nanami Misaki` 自动解析为同一演员。测得的 `image_url` 无扩展名（如 `akiyama_misaki`）时主机 302 到 `now_printing` 占位图，属 dump 数据本身，按原值保留。
+
+## 详情图片本地缓存（2026-12-09）
+
+- **新模块**：`src/images.rs` 的 `ImageCache`。详情类接口把响应里的图片字段下载到本地目录并以同源路径 `/images/{file}` 返回，由 `GET /images/{file}` 提供访问。覆盖字段：`poster_path`、`backdrop_path`、`credits.cast/crew[].profile_path`、`production_companies[].logo_path`、`seasons[].poster_path`、`seasons[].episodes[].still_path`、演员/图库/图片的 `image`（`homepage` 是页面链接，不改写）。
+- **开关**：`main.rs` 读取 `IMAGE_CACHE_DIR`；非空时创建 `ImageCache`（下载超时 15s）并经 `AppState::with_images` 注入。`.env.example` 增加注释示例，本机 `.env` 设为 `.local/images`（`.gitignore` 已忽略 `/.local`）。
+- **接入点**：`src/api.rs` 的 `details_for`、`details_url_for`、`fragment_for`（即媒体/演员/图库/图片的 details、details/url、fragment）在返回前调用 `images.localize(&mut data)`。
+- **命名与去重**：文件名 = 源 URL 的 128 位 FNV-1a（32 位小写十六进制，无需新增依赖）。同一 URL 只下载一次，命中缓存跳过；写文件先写临时文件再 `rename`（原子），读侧不会读到半截文件。
+- **尽力而为**：下载失败保留原远程 URL 且不影响详情响应；单张上限 20 MiB，每响应最多缓存 24 张、并发 6。`/images/{file}` 仅接受 `^[0-9a-f]{32}$`，防目录穿越；按文件头嗅探 `image/jpeg|png|gif|webp|avif`，兜底 `application/octet-stream`，`Cache-Control: public, max-age=86400`。
+- **前端**：`frontend/view.mjs` 的 `safeURL` 改为 `new URL(value, location.origin)`，使相对路径 `/images/...` 能基于同源解析渲染（绝对 URL 不变）。
+- **测试**：`src/images.rs` 新增 7 项（key 确定性与区分、仅收集图片字段、文件名校验、格式嗅探、缓存命中不改远程且无网络、无图片时无操作、未知文件名读取为 None）。全量 `cargo test --locked`：449 通过、1 项 `javdb` 失败（工作区既有未提交改动，与本次无关）；`cargo fmt --check`、Clippy（`-D warnings`）通过；Node 85 项通过。
+- **范围**：仅在详情类接口触发；搜索与 `performer.works` 返回的海报仍是远程 URL，避免一次搜索触发大量下载。

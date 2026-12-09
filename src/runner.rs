@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::Read,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -36,6 +36,7 @@ pub struct RunServices {
     pub cookies: Option<Arc<CookieJar>>,
     pub browser: Option<Arc<BrowserSettings>>,
     pub outer_browser: Option<Arc<crate::outer_browser::OuterBrowser>>,
+    pub sql: Option<Arc<crate::sql::SqlSettings>>,
 }
 
 /// Maps a declared capability to its module export name.
@@ -87,16 +88,71 @@ pub fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
-struct PublicDns;
+struct PublicDns {
+    doh: reqwest::Client,
+}
+
+impl PublicDns {
+    fn new() -> Result<Self> {
+        let doh = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()?;
+        Ok(Self { doh })
+    }
+}
+
+/// Resolve `host` through Cloudflare DoH (1.1.1.1). The system resolver on some
+/// networks returns poisoned records for upstream hosts (e.g. javdb.com), so DoH
+/// is authoritative; the caller falls back to the system resolver only on failure.
+async fn resolve_via_doh(doh: &reqwest::Client, host: &str) -> Result<Vec<SocketAddr>> {
+    for qtype in ["A", "AAAA"] {
+        let url = format!("https://1.1.1.1/dns-query?name={host}&type={qtype}");
+        let body = doh
+            .get(&url)
+            .header("accept", "application/dns-json")
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        let json: Value = serde_json::from_str(&body)?;
+        if json.get("Status").and_then(Value::as_u64) != Some(0) {
+            continue;
+        }
+        let addresses: Vec<SocketAddr> = json
+            .get("Answer")
+            .and_then(Value::as_array)
+            .map(|answers| {
+                answers
+                    .iter()
+                    .filter_map(|answer| answer.get("data").and_then(Value::as_str))
+                    .filter_map(|data| data.parse::<IpAddr>().ok())
+                    .map(|ip| SocketAddr::new(ip, 0))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !addresses.is_empty() {
+            return Ok(addresses);
+        }
+    }
+    Ok(Vec::new())
+}
+
 impl Resolve for PublicDns {
     fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        let doh = self.doh.clone();
         Box::pin(async move {
-            let addresses: Vec<_> = tokio::time::timeout(
-                Duration::from_secs(3),
-                tokio::net::lookup_host((name.as_str(), 0)),
-            )
-            .await??
-            .collect();
+            let addresses = match resolve_via_doh(&doh, &host).await {
+                Ok(addresses) if !addresses.is_empty() => addresses,
+                _ => tokio::time::timeout(
+                    Duration::from_secs(3),
+                    tokio::net::lookup_host((host.as_str(), 0)),
+                )
+                .await??
+                .collect(),
+            };
             if addresses.is_empty() || addresses.iter().any(|address| !public_ip(address.ip())) {
                 return Err(
                     std::io::Error::other("upstream DNS resolved to a non-public address").into(),
@@ -335,6 +391,7 @@ fn execute(
         cookies,
         browser,
         outer_browser,
+        sql,
     } = services;
     let deadline = Instant::now() + timeout;
     let browser_handle: Arc<Mutex<Option<BrowserState>>> = Arc::new(Mutex::new(None));
@@ -439,9 +496,9 @@ fn execute(
             let domains = manifest.domains.clone();
             let client = Client::builder()
                 .no_proxy()
-                .dns_resolver(Arc::new(PublicDns))
+                .dns_resolver(Arc::new(PublicDns::new()?))
                 .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(5))
+                .connect_timeout(Duration::from_secs(10))
                 .user_agent("Mozilla/5.0 MediaProfileAPI/0.1")
                 .build()?;
             let requests = std::cell::Cell::new(0);
@@ -491,6 +548,42 @@ fn execute(
                         Err(anyhow::anyhow!("script exceeded 32 wasm invocations"))
                     } else {
                         crate::wasm::run(&module, &stdin, &options, deadline)
+                    })
+                }),
+            )?;
+            // Read-only SQL bridge. One connection is lazily opened per invocation
+            // and reused for every query it makes.
+            let sql_calls = std::cell::Cell::new(0u32);
+            let sql_settings = sql.clone();
+            let sql_client: Arc<Mutex<Option<postgres::Client>>> = Arc::new(Mutex::new(None));
+            ctx.globals().set(
+                "__sql",
+                Func::from(move |query: String, params: String| {
+                    sql_calls.set(sql_calls.get() + 1);
+                    envelope(if sql_calls.get() > 64 {
+                        Err(anyhow::anyhow!("script exceeded 64 SQL queries"))
+                    } else {
+                        (|| {
+                            #[cfg(test)]
+                            if let Some(result) = tests::mock_sql(&query, &params) {
+                                return result;
+                            }
+                            let settings = sql_settings.as_ref().context(
+                                "SQL bridge is not configured; set SQL_DATABASE_URL",
+                            )?;
+                            let mut guard = sql_client
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner());
+                            if guard.is_none() {
+                                *guard = Some(crate::sql::connect(&settings.url, deadline)?);
+                            }
+                            crate::sql::query(
+                                guard.as_mut().expect("sql client was just initialized"),
+                                &query,
+                                &params,
+                                deadline,
+                            )
+                        })()
                     })
                 }),
             )?;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parse_date, subtract_days, gjson, dig, replace_all, replace_at, slugify, altwolia, replace, base64_encode, base64_decode, browser_http, browser_json, browser_open, browser_set_cookies, cdp, OuterBrowser } from "./core.js";
+import { parse_date, subtract_days, gjson, dig, replace_all, replace_at, slugify, altwolia, replace, base64_encode, base64_decode, browser_http, browser_json, browser_open, browser_set_cookies, cdp, OuterBrowser, sql_query } from "./core.js";
 
 const cases = [
   ["2006-01-02", "2020-03-04", "2020-03-04"],
@@ -329,6 +329,28 @@ test("browser helpers surface host errors instead of falling back to http", () =
   globalThis.__browser = () => JSON.stringify({ error: "browser is not configured; set SANDBROWSER_URL/SANDBROWSER_SANDBOX or CDP_URL" });
   assert.throws(() => browser_open("https://e.com"), /browser is not configured/);
   delete globalThis.__browser;
+});
+
+test("sql_query encodes the parameter array and unwraps the envelope", () => {
+  let captured = null;
+  globalThis.__sql = (sql, params) => {
+    captured = { sql, params };
+    return JSON.stringify({ data: [{ content_id: "abp00123" }] });
+  };
+  try {
+    const rows = sql_query("SELECT content_id FROM derived_video WHERE content_id=$1", ["ABP-123"]);
+    assert.equal(captured.sql, "SELECT content_id FROM derived_video WHERE content_id=$1");
+    assert.equal(captured.params, JSON.stringify(["ABP-123"]));
+    assert.deepEqual(rows, [{ content_id: "abp00123" }]);
+  } finally {
+    delete globalThis.__sql;
+  }
+});
+
+test("sql_query surfaces host errors", () => {
+  globalThis.__sql = () => JSON.stringify({ error: "SQL bridge is not configured; set SQL_DATABASE_URL" });
+  assert.throws(() => sql_query("SELECT 1"), /SQL bridge is not configured/);
+  delete globalThis.__sql;
 });
 
 test("OuterBrowser navigation enables FlareSolverr by default and accepts explicit zero", () => {

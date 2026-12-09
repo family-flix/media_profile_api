@@ -39,6 +39,11 @@ pub struct AppState {
     /// Optional CDP browser used by scripts that need rendered pages.
     browser: Option<Arc<crate::browser::BrowserSettings>>,
     outer_browser: Option<Arc<crate::outer_browser::OuterBrowser>>,
+    /// Optional read-only PostgreSQL bridge for dump-backed sources.
+    sql: Option<Arc<crate::sql::SqlSettings>>,
+    /// Optional local cache that mirrors detail-response images and serves them
+    /// from `/images/{file}`.
+    images: Option<Arc<crate::images::ImageCache>>,
 }
 
 impl AppState {
@@ -60,6 +65,8 @@ impl AppState {
             cookies: None,
             browser: None,
             outer_browser: None,
+            sql: None,
+            images: None,
         })
     }
 
@@ -93,6 +100,16 @@ impl AppState {
         self.outer_browser = browser;
         self
     }
+
+    pub fn with_sql(mut self, sql: Option<Arc<crate::sql::SqlSettings>>) -> Self {
+        self.sql = sql;
+        self
+    }
+
+    pub fn with_images(mut self, images: Option<Arc<crate::images::ImageCache>>) -> Self {
+        self.images = images;
+        self
+    }
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -104,6 +121,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/profile/home/index", get(frontend_page))
         .route("/frontend/index.html", get(frontend_page))
         .route("/frontend/{asset}", get(frontend_asset))
+        .route("/images/{file}", get(image_file))
         .route("/health", get(health))
         .route("/api/ping", get(health))
         .route("/search", get(search))
@@ -126,6 +144,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/performer/details/url", get(performer_details_url))
         .route("/performer/fragment", post(performer_fragment))
         .route("/api/v1/performer/fragment", post(performer_fragment))
+        .route("/performer/works", get(performer_works))
+        .route("/api/v1/performer/works", get(performer_works))
         .route("/gallery/details", get(gallery_details))
         .route("/api/v1/gallery/details", get(gallery_details))
         .route("/gallery/details/url", get(gallery_details_url))
@@ -181,6 +201,25 @@ async fn frontend_asset(Path(asset): Path<String>) -> Response {
         content,
     )
         .into_response()
+}
+
+/// Serves a locally cached detail image. Names are validated by the cache, so
+/// the path cannot escape the cache directory.
+async fn image_file(State(state): State<Arc<AppState>>, Path(file): Path<String>) -> Response {
+    let Some(cache) = &state.images else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match cache.read(&file).await {
+        Some((content_type, bytes)) => (
+            [
+                ("content-type", content_type.as_str()),
+                ("cache-control", "public, max-age=86400"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 struct ApiError(StatusCode, String);
@@ -295,6 +334,7 @@ async fn invoke(
         cookies: state.cookies.clone(),
         browser: state.browser.clone(),
         outer_browser: state.outer_browser.clone(),
+        sql: state.sql.clone(),
     };
     let current = script.clone();
     // The permit lives in the worker so HTTP cancellation cannot release a running JS slot.
@@ -589,6 +629,7 @@ async fn details_for(
             query.source
         )));
     }
+    let images = state.images.clone();
     let (_, _, result) = invoke(
         state,
         script,
@@ -596,7 +637,10 @@ async fn details_for(
         json!({"id":query.id}),
     )
     .await;
-    let data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    let mut data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    if let Some(images) = images {
+        images.localize(&mut data).await;
+    }
     Ok(ok(data))
 }
 
@@ -650,6 +694,7 @@ async fn details_url_for(
             "url must be an HTTPS URL on a host declared by the source",
         ));
     }
+    let images = state.images.clone();
     let (_, _, result) = invoke(
         state,
         script,
@@ -657,7 +702,10 @@ async fn details_url_for(
         json!({"url":url.as_str()}),
     )
     .await;
-    let data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    let mut data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    if let Some(images) = images {
+        images.localize(&mut data).await;
+    }
     Ok(ok(data))
 }
 
@@ -721,6 +769,7 @@ async fn fragment_for(
             body.source
         )));
     }
+    let images = state.images.clone();
     let (_, _, result) = invoke(
         state,
         script,
@@ -728,7 +777,10 @@ async fn fragment_for(
         Value::Object(input),
     )
     .await;
-    let data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    let mut data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    if let Some(images) = images {
+        images.localize(&mut data).await;
+    }
     Ok(ok(data))
 }
 
@@ -755,6 +807,68 @@ async fn performer_fragment(
     Json(body): Json<FragmentBody>,
 ) -> Result<Json<Value>, ApiError> {
     fragment_for(state, "performer", body).await
+}
+
+#[derive(Deserialize)]
+struct WorksQuery {
+    #[serde(alias = "platform", alias = "sources")]
+    source: String,
+    id: String,
+    #[serde(default = "first_page")]
+    page: u16,
+}
+
+/// Lists a single performer's media, one page at a time. The source decides its
+/// own page size; `page` is forwarded verbatim and echoed in the envelope.
+async fn performer_works(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<WorksQuery>,
+) -> Result<Response, ApiError> {
+    if !valid_id(&query.source)
+        || query.id.trim().is_empty()
+        || query.id.len() > 2048
+        || query.id.chars().any(char::is_control)
+    {
+        return Err(bad("source and id are required"));
+    }
+    if !(1..=50).contains(&query.page) {
+        return Err(bad("page must be 1..50"));
+    }
+    let snapshot = snapshot(&state).await?;
+    if let Some(error) = snapshot.errors.get(&query.source) {
+        return Err(bad(format!("invalid script: {error}")));
+    }
+    let script = snapshot
+        .scripts
+        .into_iter()
+        .find(|s| s.manifest.id == query.source)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "source not found".into()))?;
+    if !script.manifest.supports("performer", "works") {
+        return Err(bad(format!(
+            "source {} does not support performer.works",
+            query.source
+        )));
+    }
+    let (script, elapsed, result) = invoke(
+        state,
+        script,
+        "performer.works".to_string(),
+        json!({"id":query.id, "page":query.page}),
+    )
+    .await;
+    let results = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+    let count = results.as_array().map(|items| items.len()).unwrap_or(0);
+    Ok(ok(json!({
+        "page": query.page,
+        "returned_results": count,
+        "results": results,
+        "total_results": null,
+        "total_pages": null,
+        "source": script.manifest.id,
+        "source_version": script.manifest.version,
+        "elapsed_ms": elapsed.as_millis(),
+    }))
+    .into_response())
 }
 async fn gallery_details(
     State(state): State<Arc<AppState>>,
