@@ -30,26 +30,30 @@ fn scene_video(
 }
 
 #[test]
-fn r18dev_search_dedupes_and_maps_summaries() {
+fn r18dev_search_merges_digital_and_mono_into_one_summary() {
     let result = fixture_sql_run(
         "r18dev",
         "media.search",
         json!({"keyword":"abp","page":1}),
         |sql, query| {
             assert!(sql.contains("ILIKE"), "{sql}");
-            assert_eq!(params(query), json!(["%abp%", 20]));
+            assert_eq!(params(query), json!(["%abp%", 40]));
             Ok(json!([
-                {"content_id":"abp00123","dvd_id":"ABP-123","title_ja":"日本語","title_en":"English Title","release_date":"2021-05-06","jacket_full_url":"sample/abp00123","service_code":"digital"},
-                {"content_id":"abp00123","dvd_id":"ABP-123","title_ja":"日本語","title_en":"English Title","release_date":"2021-05-06","jacket_full_url":"sample/abp00123","service_code":"digital"},
+                {"content_id":"abp00123","dvd_id":"ABP-123","title_ja":"日本語","title_en":"English Title","release_date":"2021-05-06","jacket_full_url":"digital/abp00123","service_code":"digital"},
+                {"content_id":"abp123","dvd_id":"ABP-123","title_ja":"日本語","title_en":null,"release_date":"2021-05-06","jacket_full_url":"mono/abp123","service_code":"mono"},
+                {"content_id":"abp999","dvd_id":"ABP-123","title_ja":"別作品","title_en":null,"release_date":"2020-01-02","jacket_full_url":"mono/abp999","service_code":"mono"},
                 {"content_id":"ssis00001","dvd_id":"SSIS-001","title_ja":"二作目","title_en":null,"release_date":null,"jacket_full_url":"mono/ssis00001","service_code":"mono"}
             ]))
         },
     )
     .unwrap();
     let list = result.as_array().unwrap();
-    assert_eq!(list.len(), 2);
+    assert_eq!(list.len(), 3);
+    // Digital and mono rows of the same work share dvd_id AND title_ja, so they
+    // collapse into one result; the digital row is the canonical identity.
     assert_eq!(list[0]["id"], "abp00123");
     assert_eq!(list[0]["title"], "English Title");
+    assert_eq!(list[0]["original_title"], "日本語");
     assert_eq!(list[0]["media_type"], "movie");
     assert_eq!(list[0]["source"], "r18dev");
     assert_eq!(list[0]["adult"], true);
@@ -58,16 +62,56 @@ fn r18dev_search_dedupes_and_maps_summaries() {
     assert_eq!(list[0]["catalog_number"], "ABP-123");
     assert_eq!(
         list[0]["poster_path"],
-        "https://pics.dmm.co.jp/sample/abp00123.jpg"
+        "https://pics.dmm.co.jp/digital/abp00123.jpg"
     );
-    assert_eq!(list[1]["id"], "ssis00001");
-    assert_eq!(list[1]["title"], "二作目");
-    assert_eq!(list[1]["release_date"], Value::Null);
-    assert_eq!(list[1]["year"], Value::Null);
+    // A different title under the SAME dvd_id is a different work and must not
+    // be merged (dvd_id is not unique in the dump).
+    assert_eq!(list[1]["id"], "abp999");
+    assert_eq!(list[1]["title"], "別作品");
+    assert_eq!(list[1]["original_title"], "別作品");
+    assert_eq!(list[1]["catalog_number"], "ABP-123");
+    assert_eq!(list[2]["id"], "ssis00001");
+    assert_eq!(list[2]["title"], "二作目");
+    assert_eq!(list[2]["original_title"], "二作目");
+    assert_eq!(list[2]["release_date"], Value::Null);
+    assert_eq!(list[2]["year"], Value::Null);
     assert_eq!(
-        list[1]["poster_path"],
+        list[2]["poster_path"],
         "https://pics.dmm.co.jp/mono/ssis00001.jpg"
     );
+}
+
+#[test]
+fn r18dev_search_honours_language_for_display_name() {
+    let rows = json!([
+        {"content_id":"ipx00359","dvd_id":"IPX-359","title_ja":"日本語のタイトル","title_en":"English Title","release_date":"2019-08-13","jacket_full_url":"digital/video/ipx00359/ipx00359pl","service_code":"digital"},
+        {"content_id":"ipx359","dvd_id":"IPX-359","title_ja":"日本語のタイトル","title_en":null,"release_date":"2019-08-13","jacket_full_url":"mono/movie/adult/ipx359/ipx359pl","service_code":"mono"}
+    ]);
+    let english_rows = rows.clone();
+    let english = fixture_sql_run(
+        "r18dev",
+        "media.search",
+        json!({"keyword":"IPX-359","page":1}),
+        move |_, _| Ok(english_rows.clone()),
+    )
+    .unwrap();
+    let list = english.as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["title"], "English Title");
+    assert_eq!(list[0]["original_title"], "日本語のタイトル");
+
+    let japanese_rows = rows;
+    let japanese = fixture_sql_run(
+        "r18dev",
+        "media.search",
+        json!({"keyword":"IPX-359","page":1,"language":"ja-JP"}),
+        move |_, _| Ok(japanese_rows.clone()),
+    )
+    .unwrap();
+    let list = japanese.as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["title"], "日本語のタイトル");
+    assert_eq!(list[0]["original_title"], "日本語のタイトル");
 }
 
 #[test]
@@ -80,7 +124,7 @@ fn r18dev_search_code_uses_indexed_lookup() {
             // A printed code takes the indexed fast path, not the title ILIKE.
             assert!(sql.contains("lower(replace(dvd_id"), "{sql}");
             assert!(!sql.contains("ILIKE"), "{sql}");
-            assert_eq!(params(query), json!(["abp123", 20]));
+            assert_eq!(params(query), json!(["abp123", 40]));
             Ok(json!([
                 {"content_id":"abp00123","dvd_id":"ABP-123","title_ja":"日本語","title_en":"English Title","release_date":"2021-05-06","jacket_full_url":"sample/abp00123","service_code":"digital"}
             ]))
@@ -92,6 +136,7 @@ fn r18dev_search_code_uses_indexed_lookup() {
     assert_eq!(list[0]["id"], "abp00123");
     assert_eq!(list[0]["catalog_number"], "ABP-123");
     assert_eq!(list[0]["title"], "English Title");
+    assert_eq!(list[0]["original_title"], "日本語");
 }
 
 #[test]

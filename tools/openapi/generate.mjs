@@ -125,6 +125,7 @@ const parameters = {
   SearchPlatform: { name: "platform", in: "query", description: "sources 的别名。", schema: string },
   Page: { name: "page", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 1 } },
   IncludeAdult: { name: "include_adult", in: "query", description: "聚合时包含成人来源，并传入来源脚本；显式指定成人来源时可不设置此参数。", schema: { type: "boolean", default: false } },
+  Language: { name: "language", in: "query", description: "显示名称语言（BCP-47 风格，默认 en-US），也接受 lang。会传入来源脚本；同时提供日文与英文标题的来源（如 r18dev）按此返回单一结果的名称，原名始终保留在 original_title/original_name。", schema: { type: "string", maxLength: 32, default: "en-US" }, example: "ja-JP" },
   Source: { name: "source", in: "query", description: "来源 ID，与 platform 至少提供一个。", schema: { type: "string", pattern: "^[a-z0-9_-]{1,64}$" } },
   Platform: { name: "platform", in: "query", description: "source 的别名，不要同时提供。", schema: string },
   Id: { name: "id", in: "query", required: true, description: "原样使用搜索结果中的 id；最长 2048 UTF-8 字节。", schema: { type: "string", minLength: 1, maxLength: 2048 } },
@@ -132,7 +133,7 @@ const parameters = {
   ScriptId: { name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-z0-9_-]{1,64}$" } },
 };
 const parameter = name => ({ $ref: `#/components/parameters/${name}` });
-const search_parameters = ["Keyword", "KeywordAlias", "Sources", "SearchSource", "SearchPlatform", "Page", "IncludeAdult"].map(parameter);
+const search_parameters = ["Keyword", "KeywordAlias", "Sources", "SearchSource", "SearchPlatform", "Page", "IncludeAdult", "Language"].map(parameter);
 const detail_parameters = ["Source", "Platform", "Id"].map(parameter);
 const url_parameters = ["Source", "Platform", "Url"].map(parameter);
 const response = (description, schema) => ({ description, content: { "application/json": { schema: typeof schema === "string" ? ref(schema) : schema } } });

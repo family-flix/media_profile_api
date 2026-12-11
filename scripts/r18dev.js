@@ -8,7 +8,7 @@
 import { cookie_config_schema, item, sql_query } from "@media/core";
 
 export const manifest = {
-  id: "r18dev", name: "R18.dev (数据库)", version: "1.0.0",
+  id: "r18dev", name: "R18.dev (数据库)", version: "1.1.0",
   category: "adult", domains: ["r18.dev"],
   default_enabled: false,
   capabilities: {
@@ -193,11 +193,55 @@ function code_key(keyword) {
   return code ? code.replace(/-/g, "").toLowerCase() : null;
 }
 
+// The dump stores the same physical title several times: a `digital` service
+// row (English + Japanese titles) and a `mono`/`rental` row (Japanese title
+// only). They share a `dvd_id` (e.g. IPX-359) but have different `content_id`s,
+// so deduping by content_id alone returns two hits — one English, one Japanese
+// — for the same work.
+//
+// dvd_id on its own is NOT unique (unrelated works can reuse one code, e.g.
+// SS-012 has seven distinct titles). The variants of one work share both
+// dvd_id and title_ja, so group on the pair and fall back to content_id when
+// either is missing.
+function work_key(row) {
+  const dvd = String(row.dvd_id ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const title = String(row.title_ja ?? "").trim();
+  return dvd && title ? dvd + "|" + title : "content:" + String(row.content_id ?? "");
+}
+
+// The search query carries a BCP-47-ish `language` tag (default `en-US`). The
+// dump only holds Japanese and English names, so `ja*` selects the Japanese
+// name and anything else prefers English, each falling back to the other.
+function prefers_japanese(language) {
+  return /^ja(?:-|$)/i.test(String(language ?? "").trim());
+}
+
+// Prefer the digital row (vertical front cover) as the canonical identity when
+// merging the digital/mono pair.
+const SERVICE_PRIORITY = { digital: 0, mono: 1 };
+function representative(group) {
+  return group
+    .slice()
+    .sort((a, b) => (SERVICE_PRIORITY[a.service_code] ?? 2) - (SERVICE_PRIORITY[b.service_code] ?? 2))[0];
+}
+
+// One display name (`name`) chosen by language plus the true original name
+// (`original_name`, the Japanese title when available).
+function merged_names(group, language) {
+  const original = group.map(row => String(row.title_ja ?? "").trim()).find(Boolean) || null;
+  const english = group.map(row => String(row.title_en ?? "").trim()).find(Boolean) || null;
+  const name = prefers_japanese(language) ? original || english : english || original;
+  return { name, original: original || name };
+}
+
 export function search(ctx) {
   const keyword = String(ctx.keyword ?? "").trim();
   if (!keyword) return [];
   const page = Number(ctx.page) > 0 ? Number(ctx.page) : 1;
-  const limit = Math.min(page * 20, 300);
+  const language = String(ctx.language ?? "en-US");
+  // A work can contribute two rows (digital + mono), so over-fetch to still fill
+  // a 20-item page after grouping.
+  const limit = Math.min(page * 40, 600);
   // A JAV code (e.g. `IPX-359`) matches the indexed expressions
   // `lower(replace(dvd_id,'-',''))` and `lower(content_id)` exactly, so this
   // becomes a bitmap index scan instead of a full scan of the ~2M-row table.
@@ -221,22 +265,25 @@ export function search(ctx) {
          ORDER BY release_date DESC NULLS LAST LIMIT $2`,
         ["%" + keyword + "%", limit],
       );
-  const seen = new Set();
-  const unique = [];
+  const groups = new Map();
   for (const row of rows || []) {
-    if (seen.has(row.content_id)) continue;
-    seen.add(row.content_id);
-    unique.push(row);
+    const key = work_key(row);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
   }
   const start = (page - 1) * 20;
   const out = [];
-  for (const row of unique.slice(start, start + 20)) {
-    const title = row.title_en || row.title_ja;
-    if (!title) continue;
-    const release_date = day(row.release_date);
-    out.push(item(row.content_id, title, homepage(row.content_id), {
+  for (const group of Array.from(groups.values()).slice(start, start + 20)) {
+    const row = representative(group);
+    const names = merged_names(group, language);
+    if (!names.name) continue;
+    const release_date = day(row.release_date)
+      || day(group.map(entry => entry.release_date).find(Boolean));
+    out.push(item(row.content_id, names.name, homepage(row.content_id), {
       media_type: "movie",
-      poster_path: jacket(row.jacket_full_url),
+      original_title: names.original,
+      poster_path: jacket(row.jacket_full_url)
+        || jacket(group.map(entry => entry.jacket_full_url).find(Boolean)),
       release_date,
       catalog_number: row.dvd_id || null,
       year: release_date ? Number(release_date.slice(0, 4)) : null,

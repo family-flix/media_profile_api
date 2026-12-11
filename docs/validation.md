@@ -1341,3 +1341,12 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - `docker-compose.yml` 新增 `r18db`（命名卷 `r18db-data`、`r18db-dump`；宿主端口 `127.0.0.1:5433`，可用 `R18DB_PORT` 覆盖；`pg_isready` 健康检查）与一次性 `r18db-sync`（`depends_on: r18db condition: service_healthy`，`restart: "no"`，同镜像覆盖 entrypoint）。`media` 服务增加对 `r18db` 的 `service_started` 依赖。
 - `config.example.json` 的 `sql_database_url` 改为 Compose 内置地址 `postgres://postgres:postgres@r18db:5432/r18?sslmode=disable`；宿主机直接运行 API 时用 `127.0.0.1:5433`（与 `r18db` 暴露端口一致）。README 的 Compose 说明与配置表同步更新。
 - 验证：`docker compose config -q` 通过；本机 Docker daemon 未运行（OrbStack 未启动），镜像构建与真实 dump 导入/查询未在本环境实测。
+
+## r18dev 搜索合并日英行与 language 参数（2026-12-11）
+
+- **问题**：dump 中同一作品常同时存在 `digital`（含英文名）与 `mono`/`rental`（仅日文名）两行，`dvd_id` 相同但 `content_id` 不同；此前按 `content_id` 去重，导致 `IPX-359` 返回英文、日文两条结果。
+- **合并键**：`scripts/r18dev.js` 新增 `work_key` = 归一化 `dvd_id` + `title_ja`（两者缺一时回退 `content_id`）。仅按 `dvd_id` 不够：dump 中同一 `dvd_id` 可被多个不同作品复用（如 `SS-012` 有 7 行、5 个不同标题），必须叠加 `title_ja` 才可安全合并；实测按 `(dvd_id,title_ja)` 分组时组最大仅 4 行（1139245 个单行、193397 个双行）。
+- **输出**：每条结果只返回一次，`title` 按请求参数 `language`（别名 `lang`，默认 `en-US`）选择英文或日文名（`ja*` 选日文），`original_title` 始终为真正的日文原名；代表行优先 `digital`（竖版正封面/稳定 id）。为补偿一对变体占两行，SQL 取数上限改为 `min(page*40, 600)`。
+- **契约层**：`src/api.rs` 的 `SearchQuery` 新增可选 `language`（默认 `en-US`，校验 1..32 字符无控制符），经 `SearchPlan` 传入 `media.search` 的 ctx（同步 `/search` 与 `/ws/search` 均生效）。OpenAPI 生成器新增 `Language` 查询参数并重新生成 `docs/openapi.*`；README 搜索/WebSocket/r18dev 段落同步说明。
+- **测试**：`src/runner/tests/r18dev.rs` 的搜索测试改为断言合并、同 `dvd_id` 不同标题不合并、`language=ja-JP` 取日文名，r18dev 共 12 项；`src/api/tests.rs` 新增 `search_forwards_language_with_en_us_default`。全量 `cargo test --locked`：454 通过、1 项既有 `javdb` 失败（与本次无关）；`cargo fmt --check`、Clippy（`-D warnings`）、Node 85 项通过。
+- **真机验证**（重建 `media` 镜像并热更新脚本后）：`/api/search?sources=r18dev&keyword=IPX-359` → 1 条（英文 title + 日文 original_title，`sources[0].version=1.1.0`）；`language=ja-JP`/`lang=ja` → 日文 title；`keyword=SS-012` → 5 条不同作品，未被错误合并。

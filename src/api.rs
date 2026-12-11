@@ -285,6 +285,11 @@ struct SearchQuery {
     page: u16,
     #[serde(default)]
     include_adult: bool,
+    /// Preferred display-name language (BCP-47-ish, default `en-US`). Sources
+    /// that expose multiple titles (e.g. the dump-backed `r18dev`) return one
+    /// item per work whose name follows this preference.
+    #[serde(default, alias = "lang")]
+    language: Option<String>,
 }
 fn first_page() -> u16 {
     1
@@ -371,6 +376,9 @@ struct SearchPlan {
     keyword: String,
     page: u16,
     include_adult: bool,
+    /// Resolved display-name language passed to source scripts; defaults to
+    /// `en-US` when the request omits it.
+    language: String,
     /// True when the caller named explicit sources; disables aggregate scoring.
     requested: bool,
     scripts: Vec<Script>,
@@ -389,6 +397,15 @@ async fn plan_search(
     }
     if !(1..=50).contains(&query.page) {
         return Err(bad("page must be 1..50"));
+    }
+    let language = query
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("en-US");
+    if language.chars().count() > 32 || language.chars().any(char::is_control) {
+        return Err(bad("language must be a 1..32 character tag"));
     }
     let snapshot = snapshot(state).await?;
     let requested: Option<BTreeSet<String>> = query
@@ -449,6 +466,7 @@ async fn plan_search(
         keyword: keyword.to_string(),
         page: query.page,
         include_adult: query.include_adult,
+        language: language.to_string(),
         requested: requested.is_some(),
         scripts,
         weights,
@@ -486,7 +504,7 @@ async fn search_for(
             state.clone(),
             script,
             operation.clone(),
-            json!({"keyword":plan.keyword,"page":plan.page,"include_adult":plan.include_adult}),
+            json!({"keyword":plan.keyword,"page":plan.page,"include_adult":plan.include_adult,"language":plan.language}),
             search_timeout,
         ));
     }
@@ -544,7 +562,7 @@ async fn run_search_ws(mut socket: WebSocket, state: Arc<AppState>, plan: Search
             state.clone(),
             script,
             operation.clone(),
-            json!({"keyword":plan.keyword,"page":plan.page,"include_adult":plan.include_adult}),
+            json!({"keyword":plan.keyword,"page":plan.page,"include_adult":plan.include_adult,"language":plan.language}),
             search_timeout,
         ));
     }

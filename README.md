@@ -94,9 +94,9 @@ curl --get 'http://127.0.0.1:3201/details' \
 curl 'http://127.0.0.1:3201/scripts'
 ```
 
-`/api/search`、`/api/v1/search` 是 `/search` 的别名；`/api/details`、`/api/v1/details` 是 `/details` 的别名，均使用 GET。参数和响应保持一致：`keyword` 也接受 `q`；搜索来源也接受 `source` / `platform`；详情来源也接受 `platform`。
+`/api/search`、`/api/v1/search` 是 `/search` 的别名；`/api/details`、`/api/v1/details` 是 `/details` 的别名，均使用 GET。参数和响应保持一致：`keyword` 也接受 `q`；搜索来源也接受 `source` / `platform`；详情来源也接受 `platform`。搜索还接受 `language`（别名 `lang`，BCP-47 风格，默认 `en-US`）：同时提供日文与英文标题的来源（目前为 `r18dev`）按它选择结果的显示名称，例如 `language=ja-JP` 返回日文名。
 
-**实时搜索（WebSocket）：** `GET /ws/search`（别名 `/api/v1/ws/search`）接受与 `/search` 完全相同的查询参数（`keyword`、`page`、`sources`、`include_adult`），在升级前完成参数与来源校验，校验失败按普通 HTTP 错误返回。连接建立后，每个来源完成即推送一条 JSON 文本帧 `{"type":"source", source, version, weight, elapsed_ms, count, error, results}`；全部完成后推送一条 `{"type":"done", page, returned_results, results, sources, script_errors, all_failed}` 并关闭连接。`done.results` 的排序规则、`sources` 与 `script_errors` 结构与同步 `/search` 一致。示例：`curl --no-buffer --header 'Connection: Upgrade' --header 'Upgrade: websocket' --header 'Sec-WebSocket-Key: ...' --header 'Sec-WebSocket-Version: 13' 'http://127.0.0.1:3201/ws/search?keyword=三体'`。
+**实时搜索（WebSocket）：** `GET /ws/search`（别名 `/api/v1/ws/search`）接受与 `/search` 完全相同的查询参数（`keyword`、`page`、`sources`、`include_adult`、`language`），在升级前完成参数与来源校验，校验失败按普通 HTTP 错误返回。连接建立后，每个来源完成即推送一条 JSON 文本帧 `{"type":"source", source, version, weight, elapsed_ms, count, error, results}`；全部完成后推送一条 `{"type":"done", page, returned_results, results, sources, script_errors, all_failed}` 并关闭连接。`done.results` 的排序规则、`sources` 与 `script_errors` 结构与同步 `/search` 一致。示例：`curl --no-buffer --header 'Connection: Upgrade' --header 'Upgrade: websocket' --header 'Sec-WebSocket-Key: ...' --header 'Sec-WebSocket-Version: 13' 'http://127.0.0.1:3201/ws/search?keyword=三体'`。
 
 **URL 详情与片段匹配：** 声明了 `media.url` 的来源可用 `GET /details/url?source=<id>&url=<url>`，URL 必须是该来源声明域名上的 HTTPS 地址；JavDB 已支持。声明了 `media.fragment` 的来源可用 `POST /fragment`，JSON 为 `{source, title?, catalog_number?, filename?, fingerprint?}`，至少提供一项。未声明能力的来源调用这两个入口会返回 400，不会伪造搜索结果。可用能力见 `/scripts` 返回的 `capabilities`。
 
@@ -156,7 +156,7 @@ curl 'http://127.0.0.1:3201/scripts'
 
 成人来源默认不参与聚合。可以指定 `sources=javbus,eporner`，或传 `include_adult=true` 搜索全部已安装来源。成人来源通过静态页面的影片卡片和 JSON-LD / Open Graph / 页面字段提取资料。
 
-`r18dev` 不访问在线接口：它通过受控的只读 `__sql` 宿主桥接查询本地 PostgreSQL 中导入的 r18.dev 每周 CC0 dump，支持关键词搜索、按 content_id/番号获取详情，以及 `details/url` 与 `fragment`（番号映射）。需设置 `sql_database_url` 并先导入 dump（Docker Compose 已内置 `r18db` 与导入 dump 的 `r18db-sync`，见[上文](#使用-docker-compose-一起启动-sandbrowser)；手动导入见[验证日志](docs/validation.md)）；未配置时该来源会报告“SQL bridge is not configured”。运行时长为 dump 的 `runtime_mins`（分钟）换算成秒（缺失时为 `null`）；封面统一取 `pics.dmm.co.jp` 的 `pl` 大图（每个作品仅一张 jacket，方向因片而异，`backdrop_path` 留空）。该来源还声明演员能力：`performer.search`（`GET /performer/search?sources=r18dev&keyword=<姓名>`）按姓名搜索 `derived_actress`，以及 `performer.works`（`GET /performer/works?source=r18dev&id=<演员ID或姓名>&page=<n>`）分页列出该演员作品，每页 20 条、按发行日期倒序，id 取自 `performer.search` 返回的演员 ID。
+`r18dev` 不访问在线接口：它通过受控的只读 `__sql` 宿主桥接查询本地 PostgreSQL 中导入的 r18.dev 每周 CC0 dump，支持关键词搜索、按 content_id/番号获取详情，以及 `details/url` 与 `fragment`（番号映射）。需设置 `sql_database_url` 并先导入 dump（Docker Compose 已内置 `r18db` 与导入 dump 的 `r18db-sync`，见[上文](#使用-docker-compose-一起启动-sandbrowser)；手动导入见[验证日志](docs/validation.md)）；未配置时该来源会报告“SQL bridge is not configured”。dump 中同一作品常同时存在 `digital`（含英文名）与 `mono`/`rental`（仅日文名）两行，`dvd_id` 相同但 `content_id` 不同；搜索按 `dvd_id` 合并为**单条结果**，`title` 按 `language`（默认 `en-US`）取英文名、`language=ja-JP` 取日文名，`original_title` 始终保留真正的日文原名。运行时长为 dump 的 `runtime_mins`（分钟）换算成秒（缺失时为 `null`）；封面优先取 `digital` 行的 `pics.dmm.co.jp` `pl` 大图（方向因片而异，`backdrop_path` 留空）。该来源还声明演员能力：`performer.search`（`GET /performer/search?sources=r18dev&keyword=<姓名>`）按姓名搜索 `derived_actress`，以及 `performer.works`（`GET /performer/works?source=r18dev&id=<演员ID或姓名>&page=<n>`）分页列出该演员作品，每页 20 条、按发行日期倒序，id 取自 `performer.search` 返回的演员 ID。
 
 Eporner 和 Pornhub 的网页搜索会用 HTTP 404 表示无匹配。脚本仅在命中各站明确的空搜索页标记时返回空列表，不把推荐卡片当作结果；普通错误路径、无法识别的 404、验证页和详情 404 仍报告来源错误。
 

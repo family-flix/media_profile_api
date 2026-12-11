@@ -108,6 +108,7 @@ paths:
         - $ref: '#/components/parameters/SearchPlatform'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/IncludeAdult'
+        - $ref: '#/components/parameters/Language'
       responses:
         '200':
           description: 搜索结果。
@@ -166,6 +167,7 @@ paths:
         - $ref: '#/components/parameters/SearchPlatform'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/IncludeAdult'
+        - $ref: '#/components/parameters/Language'
       responses:
         '200':
           description: 搜索结果。
@@ -616,6 +618,7 @@ paths:
         - $ref: '#/components/parameters/SearchPlatform'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/IncludeAdult'
+        - $ref: '#/components/parameters/Language'
       responses:
         '200':
           description: 搜索结果。
@@ -674,6 +677,7 @@ paths:
         - $ref: '#/components/parameters/SearchPlatform'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/IncludeAdult'
+        - $ref: '#/components/parameters/Language'
       responses:
         '200':
           description: 搜索结果。
@@ -1906,6 +1910,7 @@ paths:
         - $ref: '#/components/parameters/SearchPlatform'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/IncludeAdult'
+        - $ref: '#/components/parameters/Language'
       responses:
         '101':
           description: WebSocket 升级，之后交换 JSON 文本帧。
@@ -1960,6 +1965,7 @@ paths:
         - $ref: '#/components/parameters/SearchPlatform'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/IncludeAdult'
+        - $ref: '#/components/parameters/Language'
       responses:
         '101':
           description: WebSocket 升级，之后交换 JSON 文本帧。
@@ -2602,6 +2608,7 @@ paths:
         - $ref: '#/components/parameters/SearchPlatform'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/IncludeAdult'
+        - $ref: '#/components/parameters/Language'
       responses:
         '200':
           description: 搜索结果。
@@ -2754,6 +2761,17 @@ components:
       schema:
         type: boolean
         default: false
+    Language:
+      name: language
+      in: query
+      description: >-
+        显示名称语言（BCP-47 风格，默认 en-US），也接受 lang。会传入来源脚本；同时提供日文与英文标题的来源（如 r18dev）按此返回单一结果的名称，原名始终保留在
+        original_title/original_name。
+      schema:
+        type: string
+        maxLength: 32
+        default: en-US
+      example: ja-JP
     Source:
       name: source
       in: query

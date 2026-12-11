@@ -539,6 +539,37 @@ async fn script_receives_scoped_credentials_and_adult_search_flag() {
 }
 
 #[tokio::test]
+async fn search_forwards_language_with_en_us_default() {
+    let (_directory, state, router) = setup();
+    let body = "return [{id:'movie:1',media_type:'movie',title:String(ctx.language),homepage:'https://example.com/1'}]";
+    state
+        .registry
+        .install("fixture", source("fixture", "1", "video", body))
+        .unwrap();
+    for (query, expected) in [("language=ja-JP", "ja-JP"), ("lang=ja", "ja")] {
+        let response = request(
+            &router,
+            "GET",
+            &format!("/search?keyword=test&sources=fixture&{query}"),
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(response.0, StatusCode::OK);
+        assert_eq!(response.1["data"]["results"][0]["title"], expected);
+    }
+    let response = request(
+        &router,
+        "GET",
+        "/search?keyword=test&sources=fixture",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.1["data"]["results"][0]["title"], "en-US");
+}
+
+#[tokio::test]
 async fn script_schema_is_listed_and_invalid_schema_upgrade_keeps_old_version() {
     let (_directory, state, router) = setup();
     let valid = source("fixture", "1", "video", ITEM);
