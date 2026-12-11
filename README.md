@@ -6,20 +6,41 @@ Rust HTTP 服务，通过可热更新的 JavaScript 脚本并发搜索影视资�
 
 ## 启动
 
-需要 Rust 1.95 或更高版本。在仓库根目录运行：
+需要 Rust 1.95 或更高版本。所有配置都从**一个 JSON 文件**读取（默认当前目录的 `config.json`，也可用第一个命令行参数指定路径），不再读取环境变量：
 
 ```sh
+cp config.example.json config.json   # 按需修改
 cargo run --locked
 ```
 
-默认监听 `http://127.0.0.1:3201`。生产构建：
+`config.json` 已被 Git 忽略（可能含令牌/Cookie）。默认监听 `http://127.0.0.1:3201`（`host` 默认 `0.0.0.0`）。示例面向 Docker Compose：本地直接运行时把 `sandbrowser.url` 改为 `http://127.0.0.1:8000`、把 `sql_database_url` 的主机改为 `127.0.0.1:5433`（Compose 的 `r18db` 暴露在该端口），并把 `/data/...` 路径改为本地可写目录。生产构建：
 
 ```sh
 cargo build --release --locked
-./target/release/media-profile-api
+./target/release/media-profile-api [config.json]
 ```
 
-部署时同时保留 `scripts/`，或设置 `SCRIPTS_DIR` 指向可写的脚本目录。脚本不会从其他项目路径加载，不需要检出参考仓库。`npm run dev/build/start` 为 Cargo 命令的快捷入口；`npm test` 同时运行 Rust 和前端测试。
+部署时同时保留 `scripts/`，或用 `scripts_dir` 指向可读的脚本目录。脚本不会从其他项目路径加载，不需要检出参考仓库。`npm run dev/build/start` 为 Cargo 命令的快捷入口；`npm test` 同时运行 Rust 和前端测试。
+
+### 使用 Docker Compose 一起启动 sandbrowser
+
+仓库根目录的 `docker-compose.yml` 可同时构建并启动本 API 与兄弟目录 `../../sandbrowser`（browser-go）服务，并自动准备浏览器沙箱：
+
+```sh
+cp config.example.json config.json   # API 的全部设置都来自这个文件
+docker compose up --build
+```
+
+- API 容器不再接收任何 `environment:`，而是把 `./config.json` 以只读方式挂载到 `/app/config.json`；改完 JSON 重启容器即可生效。
+- 首次会构建浏览器运行时镜像 `sandbrowser-runtime:local`（`sandbox-runtime` 为一次性构建服务，随后退出），之后复用镜像缓存。
+- `sandbrowser` 通过挂载的 `/var/run/docker.sock` 创建沙箱容器，并让它们加入 `media-sandbox-net`；API 通过服务名 `sandbrowser:8000` 访问它。
+- sandbox ID 在运行时才生成，因此当 `config.json` 的 `sandbrowser.sandbox` 为空且 `sandbrowser.auto_sandbox` 为 `true` 时，API 启动即创建或复用沙箱，并把 ID 记录到卷内路径（示例为 `/data/sandbrowser_sandbox`，重启后据此 resume）。创建失败只打印告警，不影响其它来源。
+- 宿主机端口：API 为 `127.0.0.1:3201`（容器内端口由 `config.json` 的 `port` 决定，默认 3201），sandbrowser 控制台为 `127.0.0.1:8000`，宿主机映射可用 `MEDIA_PORT` / `SANDBROWSER_PORT` 覆盖。sandbrowser 的管理令牌复用 `.env` 的 `SANDBROWSER_TOKEN`（未设置时用开发默认值 `dev-admin-token`，须与 `config.json` 的 `sandbrowser.token` 一致），`VERGE_ENV` 默认 `development`。
+- 需要 Docker daemon 能运行与宿主机架构匹配的浏览器运行时镜像；Apple Silicon 上 FlareSolverr 基础镜像通常为 amd64，将通过模拟运行，速度较慢。
+- `r18db` 由 `docker/r18db` 构建为 `r18db:local`（官方 `postgres:17.2-bookworm` 加 wget/gzip），数据与 dump 分别持久化在 `r18db-data`、`r18db-dump` 两个命名卷；宿主机端口 `127.0.0.1:5433` 可用 `R18DB_PORT` 覆盖。
+- `r18db-sync` 是一次性服务：等待数据库健康后下载 `https://r18.dev/dumps/latest` 并导入 `r18` 库，随后退出。每次 `docker compose up` 都会运行，dump 未更新（`wget -N` 判定）且库已存在时跳过导入；手动刷新执行 `docker compose run --rm r18db-sync` 或 `docker exec -it r18db /setup_db.sh`。首次导入体积较大，可能需要数分钟。
+- 使用 Compose 时把 `config.json` 的 `sql_database_url` 指向内置库：`postgres://postgres:postgres@r18db:5432/r18?sslmode=disable`（账号/密码可用 `R18DB_USER`/`R18DB_PASSWORD` 覆盖）。宿主机直接运行 API 时改用 `127.0.0.1:5433`。
+- 容器内无法访问宿主机 `localhost`；需要其它数据库或定时预热时，直接在挂载的 `config.json` 里填写容器可达地址（如 macOS 用 `host.docker.internal`，Linux 用 `172.17.0.1` 或 `extra_hosts`），对应字段为 `sql_database_url` 与 `clearance_warm_file`。
 
 ## 前端页面
 
@@ -39,7 +60,7 @@ cargo build --release --locked
 - [OpenAPI JSON](http://127.0.0.1:3201/openapi.json)：OpenAPI 3.0.3 规范。
 - [OpenAPI YAML](http://127.0.0.1:3201/openapi.yaml)：同一规范的 YAML 导出。
 
-文档覆盖全部业务接口与 `/api/v1` 别名，包含参数、媒体/演员/图库/图片模型、搜索部分失败与全部失败回包，以及 WebSocket 搜索的帧格式。普通接口无需鉴权；管理接口需在 **Authorize** 中只填本项目 `ADMIN_TOKEN` 的值，不加 `Bearer` 前缀。令牌仅保留在当前页面内存。Swagger UI 的 **Execute** 会发送真实请求；WebSocket 接口需使用专用客户端。
+文档覆盖全部业务接口与 `/api/v1` 别名，包含参数、媒体/演员/图库/图片模型、搜索部分失败与全部失败回包，以及 WebSocket 搜索的帧格式。普通接口无需鉴权；管理接口需在 **Authorize** 中只填本项目 `config.json` 中 `admin_token` 的值，不加 `Bearer` 前缀。令牌仅保留在当前页面内存。Swagger UI 的 **Execute** 会发送真实请求；WebSocket 接口需使用专用客户端。
 
 JSON、YAML 和 Swagger UI 资源均随 Rust 二进制内嵌，不依赖 CDN 或运行时 Node 服务。反向代理访问时使用当前服务同源地址。此处是媒体服务（3201）的文档，sandbox/browser-go（8000）的 OpenAPI 独立提供。
 
@@ -129,13 +150,13 @@ curl 'http://127.0.0.1:3201/scripts'
 | 成人影视 | `avmoo`、`javbus`、`javlibrary`、`jabletv`、`pornhub`、`xvideos`、`youporn`、`redtube`、`tube8`、`eporner` | 搜索返回的站内路径，含查询参数时须 URL 编码 |
 | 社区详情来源 | `javdb`（成人分类） | 搜索返回的 /v/站内ID，也接受对应的 JavDB 完整 URL |
 | 社区 URL/片段来源 | `stash_10musume`、`stash_1pondo`（成人分类） | 仅支持 `GET /details/url` 与 `POST /fragment`，不提供搜索 |
-| 成人影视（数据库） | `r18dev`（成人分类） | 搜索返回的 content_id；也接受 r18.dev 详情 URL 或 JAV 番号（如 `ABP-123`），需 `SQL_DATABASE_URL` 并导入 r18.dev dump |
+| 成人影视（数据库） | `r18dev`（成人分类） | 搜索返回的 content_id；也接受 r18.dev 详情 URL 或 JAV 番号（如 `ABP-123`），需 `sql_database_url` 并导入 r18.dev dump（Docker Compose 已内置 `r18db`/`r18db-sync`） |
 
 豆瓣四个来源声明 `default_enabled: false`，默认不参与聚合；需显式传入 `sources=douban_movie`、`sources=douban_mobile`、`sources=douban_music` 或 `sources=douban_book` 调用。`douban_movie`/`douban_music`/`douban_book` 走匿名建议接口，只有首页；`douban_mobile` 走手机端搜索接口，按 `page` 以 20 条分页。
 
 成人来源默认不参与聚合。可以指定 `sources=javbus,eporner`，或传 `include_adult=true` 搜索全部已安装来源。成人来源通过静态页面的影片卡片和 JSON-LD / Open Graph / 页面字段提取资料。
 
-`r18dev` 不访问在线接口：它通过受控的只读 `__sql` 宿主桥接查询本地 PostgreSQL 中导入的 r18.dev 每周 CC0 dump，支持关键词搜索、按 content_id/番号获取详情，以及 `details/url` 与 `fragment`（番号映射）。需设置 `SQL_DATABASE_URL` 并先导入 dump（见[验证日志](docs/validation.md)）；未配置时该来源会报告“SQL bridge is not configured”。运行时长为 dump 的 `runtime_mins`（分钟）换算成秒（缺失时为 `null`）；封面统一取 `pics.dmm.co.jp` 的 `pl` 大图（每个作品仅一张 jacket，方向因片而异，`backdrop_path` 留空）。该来源还声明演员能力：`performer.search`（`GET /performer/search?sources=r18dev&keyword=<姓名>`）按姓名搜索 `derived_actress`，以及 `performer.works`（`GET /performer/works?source=r18dev&id=<演员ID或姓名>&page=<n>`）分页列出该演员作品，每页 20 条、按发行日期倒序，id 取自 `performer.search` 返回的演员 ID。
+`r18dev` 不访问在线接口：它通过受控的只读 `__sql` 宿主桥接查询本地 PostgreSQL 中导入的 r18.dev 每周 CC0 dump，支持关键词搜索、按 content_id/番号获取详情，以及 `details/url` 与 `fragment`（番号映射）。需设置 `sql_database_url` 并先导入 dump（Docker Compose 已内置 `r18db` 与导入 dump 的 `r18db-sync`，见[上文](#使用-docker-compose-一起启动-sandbrowser)；手动导入见[验证日志](docs/validation.md)）；未配置时该来源会报告“SQL bridge is not configured”。运行时长为 dump 的 `runtime_mins`（分钟）换算成秒（缺失时为 `null`）；封面统一取 `pics.dmm.co.jp` 的 `pl` 大图（每个作品仅一张 jacket，方向因片而异，`backdrop_path` 留空）。该来源还声明演员能力：`performer.search`（`GET /performer/search?sources=r18dev&keyword=<姓名>`）按姓名搜索 `derived_actress`，以及 `performer.works`（`GET /performer/works?source=r18dev&id=<演员ID或姓名>&page=<n>`）分页列出该演员作品，每页 20 条、按发行日期倒序，id 取自 `performer.search` 返回的演员 ID。
 
 Eporner 和 Pornhub 的网页搜索会用 HTTP 404 表示无匹配。脚本仅在命中各站明确的空搜索页标记时返回空列表，不把推荐卡片当作结果；普通错误路径、无法识别的 404、验证页和详情 404 仍报告来源错误。
 
@@ -145,7 +166,7 @@ Eporner 和 Pornhub 的网页搜索会用 HTTP 404 表示无匹配。脚本仅�
 
 搜索返回标题、封面、站内 ID、作品编号 `catalog_number`。详情补充发行日期、时长（分钟）、原名、演员 `credits.cast`、导演 `credits.crew`、分类 `genres` 和片商/发行方 `production_companies`。来源分类没有 TMDB 编号时保持 id=null，不伪造评分或剧集季数；canonical URL 与请求 ID 不匹配会报错。前端已展示编号、片商与导演。
 
-脚本声明可选 `cookie` 和 `language`（zh/en，默认 zh），例如 `SCRIPT_CONFIG={"javdb":{"language":"zh","cookie":"填写自己的有效 Cookie"}}`。实际配置仍通过环境变量或 `.env` 读取，修改配置后需重启服务；脚本内容可热更新。验证页、登录页和 403 会明确失败，该脚本不处理浏览器验证。
+脚本声明可选 `cookie` 和 `language`（zh/en，默认 zh），例如在 `config.json` 的 `script_config` 中写 `{"javdb":{"language":"zh","cookie":"填写自己的有效 Cookie"}}`。修改配置后需重启服务；脚本内容可热更新。验证页、登录页和 403 会明确失败，该脚本不处理浏览器验证。
 
 该脚本基于上游 AGPL-3.0 规则改编，完整许可证、参考提交及修改记录见 [第三方声明](THIRD_PARTY_NOTICES.md)。构建期工具 `tools/stash_convert.rb` 可把声明式 `scrapeJson`/`scrapeXPath` 子集转换为原生 JS：已生成 493 个 Stash 社区来源（444 个 `scrapeXPath`，其中 6 个为混合 `scrapeXPath+scrapeJson`，含 65 个多 scraper 分派、23 个 `subScraper` 与 67 个 `javascript` 后处理脚本；49 个纯 `scrapeJson`），覆盖 URL 与片段查询。运行时提供受控 XPath 1.0 子集（`xpath`/`xpath_text`）、GJSON 筛选/投影/修饰符、Go 时间布局解析、`subtractDays` 与异步 `subScraper`/`javascript` 后处理；剩余的单位换算、演员/图库/图片资源与 Python/PowerShell、特殊驱动规则仍需逐一接入和验证（场景 `Groups` 字段在生成时直接丢弃），详见[脚本说明](docs/scripts.md#从-stash-社区规则生成脚本)。
 
@@ -161,7 +182,7 @@ Eporner 和 Pornhub 的网页搜索会用 HTTP 404 表示无匹配。脚本仅�
 
 红果上游会混入关联推荐，脚本只保留标题包含关键词的条目（忽略大小写和空白），仅简介相关的推荐不会算命中。筛选范围为上游当前页；没有标题命中时返回空列表，不额外遍历其他页。详情从官网当前播放/详情页读取 `vid_list`，并以 `episode_cnt`（全剧集数）与 `accessible_episode_cnt`（官网公开集数）标注完整度：官网只公开前若干集预览时，脚本返回可访问的分集并把 `number_of_episodes` 设为全剧集数、在 `warnings` 说明余下分集需在红果短剧 App 查看，不伪造完整目录。
 
-在线可用性取决于站点接口、网络地域、Cookie 与验证状态。`javlibrary` 的搜索和详情使用 `OuterBrowser` 在 sandbox 原会话中导航求解，再通过 sandbox 内容接口读取渲染后的 DOM（browser-go 优先用 CDP 取内容）；需要配置 `SANDBROWSER_URL`、`SANDBROWSER_TOKEN`、`SANDBROWSER_SANDBOX`，并设置 `SCRIPT_TIMEOUT_MS=120000`。脚本不会再通过普通 HTTP 重放 Cookie；未配置或浏览器求解失败时报告实际错误。其他来源的 HTTP Cookie 复用见[浏览器验证](#浏览器验证cloudflare)。离线夹具覆盖解析和生命周期，不代表全部来源已通过线上巡检。
+在线可用性取决于站点接口、网络地域、Cookie 与验证状态。`javlibrary` 的搜索和详情使用 `OuterBrowser` 在 sandbox 原会话中导航求解，再通过 sandbox 内容接口读取渲染后的 DOM（browser-go 优先用 CDP 取内容）；需要配置 `sandbrowser.url`、`sandbrowser.token`、`sandbrowser.sandbox`，并设置 `script_timeout_ms` 为 `120000`。脚本不会再通过普通 HTTP 重放 Cookie；未配置或浏览器求解失败时报告实际错误。其他来源的 HTTP Cookie 复用见[浏览器验证](#浏览器验证cloudflare)。离线夹具覆盖解析和生命周期，不代表全部来源已通过线上巡检。
 
 ## 使用 TMDB
 
@@ -173,27 +194,27 @@ curl --get 'http://127.0.0.1:3201/details' --data-urlencode 'source=tmdb' --data
 
 TMDB 搜索同时查询电影和剧集，过滤人物，并参与默认聚合搜索。ID 加上 `movie:` / `tv:` 前缀以区分不同类型中相同的数字 ID；详情必须原样使用搜索返回的 ID。详情包括分类、评分、演职员和原始语言，剧集逐季读取全部分集（含第 0 季特别篇）。图片统一转换为完整 URL。
 
-默认向 TMDB 请求 `include_adult=false`，传 `include_adult=true` 时允许成人结果，并保留上游 adult 标记。特别篇不计入 number_of_episodes 的常规分集校验。单次详情仍受全服务时限、128 次 HTTP 和 10000 集上限约束；季数超过 127 会明确失败，较长剧集可能需要增加 SCRIPT_TIMEOUT_MS，不返回伪装完整的部分目录。
+默认向 TMDB 请求 `include_adult=false`，传 `include_adult=true` 时允许成人结果，并保留上游 adult 标记。特别篇不计入 number_of_episodes 的常规分集校验。单次详情仍受全服务时限、128 次 HTTP 和 10000 集上限约束；季数超过 127 会明确失败，较长剧集可能需要增加 `script_timeout_ms`，不返回伪装完整的部分目录。
 
 来源权重在脚本的 `manifest.weight` 中声明，为整数；未声明默认 `50`。内置 TMDB 为 `100`、红果为 `0`，其余来源默认 `50`。修改脚本后会热加载新权重；`/scripts` 和搜索 `data.sources[].weight` 可查看当前值。权重用于匹配度相同的结果，不能让无关标题超过名称精确命中的结果。
 
 ## 添加、升级和移除脚本
 
-直接将遵循[脚本契约](docs/scripts.md)的 `<id>.js` 放进 `SCRIPTS_DIR`；替换或移除文件后，下一请求自动生效，无需重启。手工更新建议先写临时文件再 `mv`，避免请求读到半个文件。无效文件显示在 `/scripts` 的 `errors`，不影响其他来源；手工覆盖为无效文件后该来源会停止可用。
+直接将遵循[脚本契约](docs/scripts.md)的 `<id>.js` 放进 `scripts_dir` 指向的目录（默认 `scripts`）；替换或移除文件后，下一请求自动生效，无需重启。手工更新建议先写临时文件再 `mv`，避免请求读到半个文件。无效文件显示在 `/scripts` 的 `errors`，不影响其他来源；手工覆盖为无效文件后该来源会停止可用。
 
-管理 API 默认关闭。启用时设置仅供管理员使用的令牌：
+管理 API 默认关闭。启用时在 `config.json` 中设置 `admin_token`（仅供管理员使用）：
 
-```sh
-ADMIN_TOKEN='replace-with-a-long-random-token' cargo run --locked
+```json
+"admin_token": "replace-with-a-long-random-token"
 ```
 
-另一个终端安装或覆盖升级本仓库的优酷脚本：
+然后照常 `cargo run --locked`。另一个终端安装或覆盖升级本仓库的优酷脚本（把 `TOKEN` 换成同一个值）：
 
 ```sh
-export ADMIN_TOKEN='replace-with-a-long-random-token'
+TOKEN='replace-with-a-long-random-token'
 python3 -c 'import json,pathlib; print(json.dumps({"source":pathlib.Path("scripts/youku.js").read_text()}))' \
   | curl -X PUT 'http://127.0.0.1:3201/scripts/youku' \
-      -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data-binary @-
+      -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @-
 ```
 
 `DELETE /scripts/youku` 使用相同鉴权。PUT 校验 ES 模块、`manifest` 和两个函数导出后原子替换文件，失败保留旧版本；无需递增版本号，也允许显式安装旧版本。GET `/scripts` 不需要管理令牌，不返回脚本配置或 Cookie。管理接口仅供可信管理员安装代码，来源脚本允许请求其声明的公开域名。
@@ -202,31 +223,62 @@ python3 -c 'import json,pathlib; print(json.dumps({"source":pathlib.Path("script
 
 每个脚本可导出 FindRSS 风格的 `config_schema`，声明必填项、默认值、类型、枚举、范围、格式及 `writeOnly` 敏感字段。声明随 `/scripts` 返回，实际值只传入该来源的 `ctx.config`。服务会在执行前补默认值并校验。TMDB 声明必填 api_key 和默认 zh-CN 的 language，其余内置站点声明可选 Cookie。详见[脚本配置声明](docs/scripts.md#声明脚本配置)。
 
-启动时自动读取当前目录的 `.env`，进程环境变量优先。`.env` 已被 Git 忽略；可参考 [.env.example](.env.example)。`TMDB_API_KEY` 会映射到 `SCRIPT_CONFIG.tmdb.api_key`，仅提供给 ID 为 `tmdb` 的脚本，且覆盖其中已有的 api_key。内置 `tmdb` 脚本使用该配置；未配置密钥时该来源会报告错误，其他来源仍独立执行。默认语言为 `zh-CN`，可通过 `SCRIPT_CONFIG` 的 `{"tmdb":{"language":"en-US"}}` 修改。
+启动时读取一个 JSON 文件：默认当前目录的 `config.json`，也可用命令行第一个参数指定路径；缺失的键使用下表默认值。该文件可整体只读挂载进容器。`tmdb_api_key` 会合并到 `script_config.tmdb.api_key`（覆盖已有值），仅提供给 ID 为 `tmdb` 的脚本；未配置密钥时该来源会报告错误，其他来源仍独立执行。默认语言为 `zh-CN`，可通过 `script_config` 的 `{"tmdb":{"language":"en-US"}}` 修改。参考 [config.example.json](config.example.json)。
 
-| 环境变量 | 默认值 | 用途 |
+```json
+{
+  "host": "0.0.0.0",
+  "port": 3201,
+  "script_timeout_ms": 120000,
+  "search_timeout_ms": 10000,
+  "max_concurrency": 8,
+  "search_max_sources": 100,
+  "scripts_dir": "scripts",
+  "admin_token": "",
+  "tmdb_api_key": "",
+  "script_config": {},
+  "sandbrowser": {
+    "url": "http://127.0.0.1:8000",
+    "token": "",
+    "sandbox": "",
+    "auto_sandbox": false,
+    "sandbox_file": ".local/sandbrowser_sandbox"
+  },
+  "cdp": { "url": "", "token": "" },
+  "cookie_file": "",
+  "sql_database_url": "",
+  "image_cache_dir": "",
+  "clearance_warm_file": ""
+}
+```
+
+| JSON 字段 | 默认值 | 用途 |
 | --- | --- | --- |
-| `HOST` | `127.0.0.1` | 监听地址，对外提供服务时显式设置 |
-| `PORT` | `3201` | HTTP 端口 |
-| `SCRIPTS_DIR` | `scripts` | 脚本目录，相对当前工作目录 |
-| `SCRIPT_TIMEOUT_MS` | `15000` | 每次执行总时限，100–120000 毫秒；并发队列另等待至多相同时长 |
-| `MAX_CONCURRENCY` | `8` | 全服务最多同时执行的脚本数，1–64 |
-| `SEARCH_MAX_SOURCES` | `100` | 未指定来源的聚合搜索最多并发调用的来源数，1–1024；超过时返回 503，需显式指定 sources 或调高预算 |
-| `ADMIN_TOKEN` | 未设置 | 脚本写入/删除的 Bearer 令牌；未设置时禁用写接口 |
-| `SCRIPT_CONFIG` | `{}` | 按来源 ID 保存的 JSON 配置，例如 `{"bilibili":{"cookie":"..."}}`；不要将真实凭据提交进仓库 |
-| `TMDB_API_KEY` | 未设置 | TMDB v3 API Key，映射到 tmdb 脚本的 config.api_key |
-| `COOKIE_FILE` | 未设置 | 浏览器导出的 Cookie JSON 文件路径；按域名/路径匹配后自动注入请求头，并通过 `cookies_for()` 暴露给脚本 |
-| `SANDBROWSER_URL` | 未设置 | sandbox API 地址（如 `http://127.0.0.1:8000`），用于所有脚本的 `OuterBrowser`；与 `SANDBROWSER_SANDBOX` 同时设置后也用于 Cloudflare 验证与 CDP 渲染 |
-| `SANDBROWSER_TOKEN` | 未设置 | sandbox 管理令牌（Bearer），由宿主调用管理 API / CDP 时发送，不传给脚本 |
-| `SANDBROWSER_SANDBOX` | 未设置 | 默认 sandbox ID，仅接受字母、数字、`-`、`_`；`OuterBrowser` 实例可指定其他 ID |
-| `CDP_URL` | 未设置 | 直连 CDP WebSocket 地址（`ws://`/`wss://`），优先于 `SANDBROWSER_*`；仅用于渲染，不提供 Cloudflare solve |
-| `CDP_TOKEN` | 未设置 | 直连 CDP 时附加的 Bearer 令牌（可选） |
-| `CLEARANCE_WARM_FILE` | 未设置 | 定时预热 Cloudflare 的 JSON 配置路径；需同时启用 `SANDBROWSER_*`，见[定时预热 Cloudflare](#定时预热-cloudflare) |
-| `IMAGE_CACHE_DIR` | 未设置 | 详情图片本地缓存目录；设置后详情接口下载图片并改写为同源 `/images/{file}`，见[本地图片缓存](#本地图片缓存) |
+| `host` | `0.0.0.0` | 监听地址，对外提供服务时显式设置 |
+| `port` | `3201` | HTTP 端口 |
+| `scripts_dir` | `scripts` | 脚本目录，相对当前工作目录 |
+| `script_timeout_ms` | `15000` | 每次执行总时限，100–120000 毫秒；并发队列另等待至多相同时长 |
+| `search_timeout_ms` | `10000` | 聚合搜索中**每个来源**的时限，100–120000 毫秒，运行时钳制到不超过 `script_timeout_ms`。聚合搜索需等待所有来源返回，因此单个卡住的来源（如 Cloudflare 求解失败）会把整次 `/api/search` 拖到该值时即被截断并记为该来源错误；details/url 等单来源查询仍用 `script_timeout_ms`。若体验仍慢可下调，例如 3000–5000 |
+| `max_concurrency` | `8` | 全服务最多同时执行的脚本数，1–64 |
+| `search_max_sources` | `100` | 未指定来源的聚合搜索最多并发调用的来源数，1–1024；超过时返回 503，需显式指定 sources 或调高预算 |
+| `admin_token` | 未设置 | 脚本写入/删除的 Bearer 令牌；为空时禁用写接口 |
+| `script_config` | `{}` | 按来源 ID 保存的配置对象，例如 `{"bilibili":{"cookie":"..."}}`；不要将真实凭据提交进仓库 |
+| `tmdb_api_key` | 未设置 | TMDB v3 API Key，合并为 tmdb 脚本的 `script_config.tmdb.api_key` |
+| `cookie_file` | 未设置 | 浏览器导出的 Cookie JSON 文件路径；按域名/路径匹配后自动注入请求头，并通过 `cookies_for()` 暴露给脚本 |
+| `sandbrowser.url` | 未设置 | sandbox API 地址（如 `http://127.0.0.1:8000`），用于所有脚本的 `OuterBrowser`；与 `sandbrowser.sandbox` 同时设置后也用于 Cloudflare 验证与 CDP 渲染 |
+| `sandbrowser.token` | 未设置 | sandbox 管理令牌（Bearer），由宿主调用管理 API / CDP 时发送，不传给脚本 |
+| `sandbrowser.sandbox` | 未设置 | 默认 sandbox ID；`OuterBrowser` 实例可指定其他 ID |
+| `sandbrowser.auto_sandbox` | `false` | Docker Compose 用：为 `true` 且 `sandbrowser.sandbox` 为空时，启动自动创建/复用沙箱 |
+| `sandbrowser.sandbox_file` | `.local/sandbrowser_sandbox` | 自动创建时保存 sandbox ID 的文件，重启后据此 resume |
+| `cdp.url` | 未设置 | 直连 CDP WebSocket 地址（`ws://`/`wss://`），优先于 `sandbrowser.*`；仅用于渲染，不提供 Cloudflare solve |
+| `cdp.token` | 未设置 | 直连 CDP 时附加的 Bearer 令牌（可选） |
+| `clearance_warm_file` | 未设置 | 定时预热 Cloudflare 的 JSON 配置路径；需同时启用 `sandbrowser.*`，见[定时预热 Cloudflare](#定时预热-cloudflare) |
+| `sql_database_url` | 未设置 | 只读 PostgreSQL 连接串（dump 来源如 r18dev）。Compose 内置库用 `postgres://postgres:postgres@r18db:5432/r18?sslmode=disable`，宿主机直连用 `127.0.0.1:5433`；见上文 Compose 说明 |
+| `image_cache_dir` | 未设置 | 详情图片本地缓存目录；设置后详情接口下载图片并改写为同源 `/images/{file}`，见[本地图片缓存](#本地图片缓存) |
 
 ### 本地图片缓存
 
-设置 `IMAGE_CACHE_DIR`（例如 `.local/images`）后，`/details`、`/details/url`、`/fragment` 以及演员/图库/图片详情接口会把响应中的图片字段（`poster_path`、`backdrop_path`、`credits.*.profile_path`、`production_companies[].logo_path`、`seasons[].poster_path`、`seasons[].episodes[].still_path`、演员/图库/图片的 `image`）下载到该目录，并把字段改写为同源相对路径 `/images/{file}`，由服务通过 `GET /images/{file}` 返回。适合封面所在 CDN 拒绝外链或访问受限的场景。
+设置 `image_cache_dir`（例如 `.local/images`）后，`/details`、`/details/url`、`/fragment` 以及演员/图库/图片详情接口会把响应中的图片字段（`poster_path`、`backdrop_path`、`credits.*.profile_path`、`production_companies[].logo_path`、`seasons[].poster_path`、`seasons[].episodes[].still_path`、演员/图库/图片的 `image`）下载到该目录，并把字段改写为同源相对路径 `/images/{file}`，由服务通过 `GET /images/{file}` 返回。适合封面所在 CDN 拒绝外链或访问受限的场景。
 
 - 文件名是源 URL 的确定性哈希，同一 URL 只下载一次；已有缓存直接复用。
 - 下载尽力而为：失败时保留原始远程 URL，不会让详情请求失败；单张上限 20 MiB，每响应最多缓存 24 张。
@@ -235,19 +287,19 @@ python3 -c 'import json,pathlib; print(json.dumps({"source":pathlib.Path("script
 
 ### 浏览器验证（Cloudflare）
 
-被 Cloudflare 拦截的来源可通过外部 [`sandbrowser`](../../sandbrowser) 服务在真实浏览器中完成挑战。启动时设置 `SANDBROWSER_URL`、`SANDBROWSER_TOKEN` 与 `SANDBROWSER_SANDBOX`（并设置 `ADMIN_TOKEN` 以启用管理接口），然后按来源和目标页触发一次 solve：
+被 Cloudflare 拦截的来源可通过外部 [`sandbrowser`](../../sandbrowser) 服务在真实浏览器中完成挑战。在 `config.json` 中设置 `sandbrowser.url`、`sandbrowser.token` 与 `sandbrowser.sandbox`（并设置 `admin_token` 以启用管理接口），然后按来源和目标页触发一次 solve：
 
 ```sh
 curl -X POST 'http://127.0.0.1:3201/admin/clearance' \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"source":"javlibrary","url":"https://www.javlibrary.com/cn/"}'
 ```
 
-`sandbrowser` 返回的 Cookie 与 User-Agent 按目标主机缓存，之后的脚本请求会自动重放这两个头（`cf_clearance` 与 User-Agent 绑定，必须成对使用）；脚本已显式设置的 `Cookie`/`User-Agent` 不会被覆盖。目标 URL 必须是 HTTPS，且主机名需在该来源 `manifest.domains` 中声明，否则拒绝。凭证仅驻留内存，进程重启或 `cf_clearance` 过期（通常约 30 分钟）后需重新调用该接口；solve 最长约 120 秒，独立于 `SCRIPT_TIMEOUT_MS`，故不应在搜索请求内触发。也可手动把 `cookie` 与 `user_agent` 写入 `SCRIPT_CONFIG`（见[脚本配置声明](docs/scripts.md#声明脚本配置)），此时 `http()` 会注入这两个头。
+`sandbrowser` 返回的 Cookie 与 User-Agent 按目标主机缓存，之后的脚本请求会自动重放这两个头（`cf_clearance` 与 User-Agent 绑定，必须成对使用）；脚本已显式设置的 `Cookie`/`User-Agent` 不会被覆盖。目标 URL 必须是 HTTPS，且主机名需在该来源 `manifest.domains` 中声明，否则拒绝。凭证仅驻留内存，进程重启或 `cf_clearance` 过期（通常约 30 分钟）后需重新调用该接口；solve 最长约 120 秒，独立于 `script_timeout_ms`，故不应在搜索请求内触发。也可手动把 `cookie` 与 `user_agent` 写入 `script_config`（见[脚本配置声明](docs/scripts.md#声明脚本配置)），此时 `http()` 会注入这两个头。
 
 ### 定时预热 Cloudflare
 
-`cf_clearance` 约 30 分钟后过期，过期后下一次搜索会重新触发一次较慢的 solve。设置 `CLEARANCE_WARM_FILE` 指向一个 JSON 配置，即可在后台按固定周期对**显式列出**的来源地址自动求解并刷新缓存：
+`cf_clearance` 约 30 分钟后过期，过期后下一次搜索会重新触发一次较慢的 solve。设置 `clearance_warm_file` 指向一个 JSON 配置，即可在后台按固定周期对**显式列出**的来源地址自动求解并刷新缓存：
 
 ```json
 {
@@ -265,11 +317,11 @@ curl -X POST 'http://127.0.0.1:3201/admin/clearance' \
 
 ### Cookie 文件
 
-设置 `COOKIE_FILE` 指向浏览器导出的 Cookie JSON（形如 `{"url":"...","cookies":[{"name","value","domain","path","expires","secure",...}],"headers":{"Cookie":"...","User-Agent":"..."}}`）。服务启动时读取一次，按目标 URL 的主机后缀与路径匹配 Cookie，命中后像 `sandbrowser` 凭证一样自动注入 `Cookie` 头（若存在 `User-Agent` 也一并注入），脚本显式设置的请求头优先。脚本还可调用 `@media/core` 的 `cookies_for(url)` 取得匹配的 Cookie 字符串自行拼接（同样受 `manifest.domains` 限制，非 HTTPS 或未声明域名返回 null）。该文件通常包含 `cf_clearance` 等敏感值，默认放在已被 Git 忽略的 `.local/` 目录；修改后需重启服务。
+设置 `cookie_file` 指向浏览器导出的 Cookie JSON（形如 `{"url":"...","cookies":[{"name","value","domain","path","expires","secure",...}],"headers":{"Cookie":"...","User-Agent":"..."}}`）。服务启动时读取一次，按目标 URL 的主机后缀与路径匹配 Cookie，命中后像 `sandbrowser` 凭证一样自动注入 `Cookie` 头（若存在 `User-Agent` 也一并注入），脚本显式设置的请求头优先。脚本还可调用 `@media/core` 的 `cookies_for(url)` 取得匹配的 Cookie 字符串自行拼接（同样受 `manifest.domains` 限制，非 HTTPS 或未声明域名返回 null）。该文件通常包含 `cf_clearance` 等敏感值，默认放在已被 Git 忽略的 `.local/` 目录；修改后需重启服务。
 
 ### Sandbox 页面导航（OuterBrowser）
 
-所有脚本都可从 `@media/core` 导入 `OuterBrowser`，通过 sandbox OpenAPI 操作现有浏览器会话。配置 `SANDBROWSER_URL`、可选 `SANDBROWSER_TOKEN` 和默认 `SANDBROWSER_SANDBOX` 后：
+所有脚本都可从 `@media/core` 导入 `OuterBrowser`，通过 sandbox OpenAPI 操作现有浏览器会话。配置 `sandbrowser.url`、可选 `sandbrowser.token` 和默认 `sandbrowser.sandbox` 后：
 
 ```js
 import { OuterBrowser } from "@media/core";
@@ -283,13 +335,13 @@ const page = browser.content(); // { url, title, content }，content 是渲染�
 
 此通道直接使用 HTTP `browser/navigate`、`browser/content` 等接口，与上游 `http()` / `json()` 请求及 CDP helper 分别计数；不会自动向 fetch 注入求解结果。Cookie、页面与登录状态留在 sandbox 中，脚本结束后保留；同一 sandbox 的并发导航可能互相影响，需要由调用方串行使用或选择不同实例。导航仅支持声明域名的 HTTP(S) URL（可指定端口），普通导航还支持 `about:blank`。普通导航返回不代表加载完成，需通过 `content()` 检查页面状态。
 
-`navigate(url)` 默认使用 `flaresolverr: 1` 在原会话内求解挑战；显式传 `{flaresolverr: 0}` 可关闭求解，打开 `about:blank` 时也需传 `0`。`solve(url)` 提供直接求解。调用受 `SCRIPT_TIMEOUT_MS` 约束，并为 HTTP 返回预留 15 秒；默认 15 秒脚本预算不足以求解，需调高，例如 `SCRIPT_TIMEOUT_MS=120000`，未指定的 `max_timeout_ms` 将按剩余预算缩短。截图、输入、诊断及实例查询等方法见[脚本开发说明](docs/scripts.md#sandbox-http-控制outerbrowser)。服务接口文档位于 sandbox hostname 下的 `/docs/`、`/openapi.json` 和 `/openapi.yaml`。
+`navigate(url)` 默认使用 `flaresolverr: 1` 在原会话内求解挑战；显式传 `{flaresolverr: 0}` 可关闭求解，打开 `about:blank` 时也需传 `0`。`solve(url)` 提供直接求解。调用受 `script_timeout_ms` 约束，并为 HTTP 返回预留 15 秒；默认 15 秒脚本预算不足以求解，需调高，例如 `script_timeout_ms: 120000`，未指定的 `max_timeout_ms` 将按剩余预算缩短。截图、输入、诊断及实例查询等方法见[脚本开发说明](docs/scripts.md#sandbox-http-控制outerbrowser)。服务接口文档位于 sandbox hostname 下的 `/docs/`、`/openapi.json` 和 `/openapi.yaml`。
 
 ### 浏览器渲染（CDP）
 
-需要 JavaScript 渲染、或必须保留会话状态的页面无法用 `__fetch` 取到可用 HTML，脚本可通过 `@media/core` 的 `browser_http` / `browser_json` 走真实浏览器。浏览器有两种来源：设置 `CDP_URL`（可选 `CDP_TOKEN`）直连 CDP WebSocket；或复用上面的 `SANDBROWSER_URL`+`SANDBROWSER_SANDBOX`，服务先 `POST /sandbox/{id}/cdp/apply` 取得一次性 CDP 票据再连接。`CDP_URL` 优先。每次脚本执行都会新建一个独立浏览器上下文，执行结束时关闭该上下文，因此并发来源之间不会共享 Cookie 或 localStorage。
+需要 JavaScript 渲染、或必须保留会话状态的页面无法用 `__fetch` 取到可用 HTML，脚本可通过 `@media/core` 的 `browser_http` / `browser_json` 走真实浏览器。浏览器有两种来源：设置 `cdp.url`（可选 `cdp.token`）直连 CDP WebSocket；或复用上面的 `sandbrowser.url`+`sandbrowser.sandbox`，服务先 `POST /sandbox/{id}/cdp/apply` 取得一次性 CDP 票据再连接。`cdp.url` 优先。每次脚本执行都会新建一个独立浏览器上下文，执行结束时关闭该上下文，因此并发来源之间不会共享 Cookie 或 localStorage。
 
-浏览器调用同样计入每次执行上限：高层 helper 与原始 `cdp()` 合计最多 64 次，单条 CDP 消息上限 16 MiB，页面 HTML 上限 8 MiB、截图上限 4 MiB；连接与读取均受 `SCRIPT_TIMEOUT_MS` 约束。顶层导航 URL 与 `__fetch` 一样必须命中来源 `manifest.domains`（含 `*.` 通配），且仅允许 HTTPS。**信任边界**：域名白名单用于防止笔误，但浏览器内的 DNS 由 Chrome 解析，不受 `__fetch` 的私网 DNS 限制；管理员应只安装可信来源的脚本。管理接口：`GET /admin/browser` 返回 `{backend, version, target_count}`（未配置时 503），`POST /admin/browser/restart` 让 sandbrowser 重启浏览器（直连模式返回 400）。
+浏览器调用同样计入每次执行上限：高层 helper 与原始 `cdp()` 合计最多 64 次，单条 CDP 消息上限 16 MiB，页面 HTML 上限 8 MiB、截图上限 4 MiB；连接与读取均受 `script_timeout_ms` 约束。顶层导航 URL 与 `__fetch` 一样必须命中来源 `manifest.domains`（含 `*.` 通配），且仅允许 HTTPS。**信任边界**：域名白名单用于防止笔误，但浏览器内的 DNS 由 Chrome 解析，不受 `__fetch` 的私网 DNS 限制；管理员应只安装可信来源的脚本。管理接口：`GET /admin/browser` 返回 `{backend, version, target_count}`（未配置时 503），`POST /admin/browser/restart` 让 sandbrowser 重启浏览器（直连模式返回 400）。
 
 每次执行使用独立 QuickJS 上下文，64 MiB JS 内存、512 KiB 栈，最多 128 次 HTTP 请求；单请求响应/最终 JSON 上限 8 MiB，单脚本 512 KiB，搜索最多 500 条、详情最多 10000 集。HTTP 仅支持 GET/POST/HEAD 和脚本声明的精确 HTTPS 域名，禁止私网 DNS 结果、非 443 端口和跨域重定向；最多跟随 5 次同源 GET/HEAD 重定向。默认不使用系统代理，响应需为 UTF-8。脚本还可通过 `@media/core` 的 `wasm_run` 调用 WASM：纯 Rust wasmi 解释器执行 WASI preview1 命令模块（`_start`，stdin→stdout），不挂载文件系统、不开放网络，模块 ≤4 MiB、线性内存默认 64 MiB（≤256 MiB）、燃料预算默认 5,000 万（≤5 亿）、stdout/stderr 各 ≤4 MiB，每次执行最多 32 次调用；`base64_encode`/`base64_decode` 负责在 QuickJS 与字节数据之间转换。
 

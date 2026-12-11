@@ -37,7 +37,7 @@ fn r18dev_search_dedupes_and_maps_summaries() {
         json!({"keyword":"abp","page":1}),
         |sql, query| {
             assert!(sql.contains("ILIKE"), "{sql}");
-            assert_eq!(params(query), json!(["%abp%", "abp", 20]));
+            assert_eq!(params(query), json!(["%abp%", 20]));
             Ok(json!([
                 {"content_id":"abp00123","dvd_id":"ABP-123","title_ja":"日本語","title_en":"English Title","release_date":"2021-05-06","jacket_full_url":"sample/abp00123","service_code":"digital"},
                 {"content_id":"abp00123","dvd_id":"ABP-123","title_ja":"日本語","title_en":"English Title","release_date":"2021-05-06","jacket_full_url":"sample/abp00123","service_code":"digital"},
@@ -68,6 +68,30 @@ fn r18dev_search_dedupes_and_maps_summaries() {
         list[1]["poster_path"],
         "https://pics.dmm.co.jp/mono/ssis00001.jpg"
     );
+}
+
+#[test]
+fn r18dev_search_code_uses_indexed_lookup() {
+    let result = fixture_sql_run(
+        "r18dev",
+        "media.search",
+        json!({"keyword":"ABP-123","page":1}),
+        |sql, query| {
+            // A printed code takes the indexed fast path, not the title ILIKE.
+            assert!(sql.contains("lower(replace(dvd_id"), "{sql}");
+            assert!(!sql.contains("ILIKE"), "{sql}");
+            assert_eq!(params(query), json!(["abp123", 20]));
+            Ok(json!([
+                {"content_id":"abp00123","dvd_id":"ABP-123","title_ja":"日本語","title_en":"English Title","release_date":"2021-05-06","jacket_full_url":"sample/abp00123","service_code":"digital"}
+            ]))
+        },
+    )
+    .unwrap();
+    let list = result.as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["id"], "abp00123");
+    assert_eq!(list[0]["catalog_number"], "ABP-123");
+    assert_eq!(list[0]["title"], "English Title");
 }
 
 #[test]

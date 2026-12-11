@@ -1,0 +1,19 @@
+# Keep the build context small; only Cargo sources, frontend, docs and scripts
+# are needed by the Dockerfile.
+target
+.git
+.gitignore
+.local
+node_modules
+**/node_modules
+tests
+examples
+prisma
+public
+tools
+*.png
+*.log
+.env
+.env.*
+# Runtime config may contain tokens/cookies; it is mounted, never baked in.
+config.json

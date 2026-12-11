@@ -1,5 +1,7 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 .env
+# Local runtime config (may contain tokens/cookies); copy config.example.json.
+/config.json
 /target
 
 # dependencies

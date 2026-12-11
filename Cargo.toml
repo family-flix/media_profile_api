@@ -7,7 +7,6 @@ rust-version = "1.95"
 [dependencies]
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["ws"] }
-dotenvy = "0.15.7"
 ego-tree = "0.10.0"
 postgres = { version = "0.19", default-features = false }
 reqwest = { version = "0.12.28", default-features = false, features = ["blocking", "rustls-tls", "gzip", "brotli", "deflate"] }

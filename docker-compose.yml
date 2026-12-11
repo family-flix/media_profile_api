@@ -1,0 +1,150 @@
+# One-command startup for the API together with the sibling `sandbrowser`
+# service. The sandbrowser source tree is expected at ../../sandbrowser.
+#
+#   docker compose up --build
+#
+# `sandbox-runtime` builds the browser image that sandbrowser spawns; it runs as
+# a one-shot build step and exits. All API settings are read from the mounted
+# `config.json` (copy `config.example.json` first); the API provisions a sandbox
+# at boot when `sandbrowser.sandbox` is empty and `sandbrowser.auto_sandbox` is
+# true.
+#
+# `r18db` + `r18db-sync` provide the PostgreSQL database behind the `r18dev`
+# source. `r18db-sync` is opt-in (profile `sync`) so a normal `docker compose
+# up` never re-downloads the dump when the `r18db-data` volume is already
+# populated. To download/import the weekly dump on demand:
+#   docker compose run --rm r18db-sync
+# Point the API's `sql_database_url` at
+# `postgres://postgres:<password>@r18db:5432/r18`.
+
+name: familyflix-media
+
+services:
+  sandbox-runtime:
+    image: sandbrowser-runtime:local
+    build:
+      context: ../../sandbrowser/runtime
+    command: ["/bin/true"]
+    restart: "no"
+
+  sandbrowser:
+    image: sandbrowser-api:local
+    build:
+      context: ../../sandbrowser
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      sandbox-runtime:
+        condition: service_completed_successfully
+    environment:
+      VERGE_ENV: ${VERGE_ENV:-development}
+      VERGE_HOST: 0.0.0.0
+      VERGE_PORT: "8000"
+      VERGE_ADMIN_AUTH_TOKEN: ${SANDBROWSER_TOKEN:-dev-admin-token}
+      VERGE_TICKET_SECRET: ${VERGE_TICKET_SECRET:-dev-ticket-secret}
+      VERGE_SANDBOX_BASE_DIR: /data/sandboxes
+      VERGE_SERVICE_STATE_DIR: /data/services
+      VERGE_SANDBOX_RUNTIME_MODE: docker
+      VERGE_SANDBOX_RUNTIME_IMAGE_XVFB_VNC: sandbrowser-runtime:local
+      # Spawned sandbox containers join this network so sandbrowser can reach
+      # their CDP port by container IP (works on Linux and Docker Desktop).
+      VERGE_SANDBOX_RUNTIME_NETWORK: media-sandbox-net
+      VERGE_SANDBOX_DEFAULT_URL: about:blank
+      GIN_MODE: release
+    volumes:
+      - sandbrowser-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - sandbox
+    ports:
+      - "127.0.0.1:${SANDBROWSER_PORT:-8000}:8000"
+
+  # PostgreSQL backing the `r18dev` source. The image is the official
+  # postgres:17 plus wget/gzip so `r18db-sync` can import the dump. The database
+  # is mounted on a named volume; the host port mirrors the default local
+  # `sql_database_url` (127.0.0.1:5433), so a host-run API can use it too.
+  r18db:
+    image: r18db:local
+    build:
+      context: ./docker/r18db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${R18DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${R18DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${R18DB_ADMIN_DB:-postgres}
+    volumes:
+      - r18db-data:/var/lib/postgresql/data
+      - r18db-dump:/dump
+    networks:
+      - sandbox
+    ports:
+      - "127.0.0.1:${R18DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # One-shot, opt-in (profile `sync`): waits for PostgreSQL, downloads
+  # https://r18.dev/dumps/latest and (re)imports it into the `r18` database.
+  # It is NOT started by a plain `docker compose up` so a pre-seeded
+  # `r18db-data` volume is used as-is. Refresh on demand with:
+  #   docker compose run --rm r18db-sync
+  r18db-sync:
+    image: r18db:local
+    build:
+      context: ./docker/r18db
+    profiles: ["sync"]
+    restart: "no"
+    depends_on:
+      r18db:
+        condition: service_healthy
+    entrypoint: ["/setup_db.sh"]
+    command: []
+    environment:
+      POSTGRES_USER: ${R18DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${R18DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${R18DB_ADMIN_DB:-postgres}
+      PGHOST: r18db
+      PGUSER: ${R18DB_USER:-postgres}
+      PGPASSWORD: ${R18DB_PASSWORD:-postgres}
+    volumes:
+      - r18db-dump:/dump
+    networks:
+      - sandbox
+
+  media:
+    image: media-profile-api:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      sandbrowser:
+        condition: service_started
+      sandbox-runtime:
+        condition: service_completed_successfully
+      r18db:
+        condition: service_started
+    volumes:
+      - media-data:/data
+      # All API settings come from this single JSON file (copy config.example.json).
+      # `sandbrowser.token` must match the sandbrowser service's admin token below.
+      - ./config.json:/app/config.json:ro
+    networks:
+      - sandbox
+    ports:
+      # Publishes on all host interfaces by default so LAN devices can reach the
+      # API. Set MEDIA_BIND=127.0.0.1 to restrict it back to loopback.
+      - "${MEDIA_BIND:-0.0.0.0}:${MEDIA_PORT:-3201}:3201"
+
+networks:
+  sandbox:
+    name: media-sandbox-net
+
+volumes:
+  sandbrowser-data:
+  media-data:
+  r18db-data:
+  r18db-dump:

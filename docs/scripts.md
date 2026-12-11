@@ -58,7 +58,7 @@ export const config_schema = {
 
 服务在加载、安装和升级脚本时验证声明，在每次 search/details 执行前合并默认值、验证配置，然后传入 `ctx.config`。必填不代表安装前必须已有配置；未填写时该来源执行失败，其他来源独立执行。错误提示只包含字段路径和规则，不回显实际配置值。
 
-实际值仍配置在 `SCRIPT_CONFIG[来源ID]`；TMDB 也可用 `.env` 的 `TMDB_API_KEY`。`GET /scripts` 的每个来源包含 `config_schema`，管理端可据此生成表单；接口不返回实际配置。`writeOnly` 是敏感输入提示，不是加密存储；不要把真实密钥写进脚本、default 或 examples。当前没有增加表单界面或配置写入 API。
+实际值配置在 `config.json` 的 `script_config[来源ID]`；TMDB 也可用顶层 `tmdb_api_key`（会合并进 `script_config.tmdb.api_key`）。`GET /scripts` 的每个来源包含 `config_schema`，管理端可据此生成表单；接口不返回实际配置。`writeOnly` 是敏感输入提示，不是加密存储；不要把真实密钥写进脚本、default 或 examples。当前没有增加表单界面或配置写入 API。
 
 支持 FindRSS 配置表单使用的 JSON Schema 子集：`object/array/string/number/integer/boolean`、`properties`、`required`、布尔 `additionalProperties`、`items`、标量 `enum`、`enumDescriptions`、`default`、`title/description/writeOnly`、`minLength/maxLength/pattern`、`minimum/maximum`、`minItems/maxItems`；`$schema/$id` 仅为元数据，不读取外部资源。不支持 `$ref`、oneOf、anyOf 等组合规则，遇到未支持关键字会拒绝加载。
 
@@ -154,7 +154,7 @@ export const manifest = {
 | `html_source(options)` | HTML 影片搜索/详情的共同逻辑，配置示例见成人来源脚本 |
 | `wasm_run(module,input?,options?)` | 在受限 WASI 沙箱中执行 base64 编码的 WASM 命令模块（默认入口 `_start`），返回 `{stdout,stderr,stdout_len,stderr_len,exit_code,fuel_left}` |
 | `base64_encode(value)` / `base64_decode(text)` | UTF-8 字符串、数字数组或 `Uint8Array` 与 base64 互转（QuickJS 无 `TextEncoder`/`atob`） |
-| `cookies_for(url)` | 返回 `COOKIE_FILE` 中与 URL 域名/路径匹配的 Cookie 字符串（格式同 `Cookie` 头），未配置、无匹配或 URL 非 HTTPS 且不在 `manifest.domains` 内时返回 `null` |
+| `cookies_for(url)` | 返回 `cookie_file` 中与 URL 域名/路径匹配的 Cookie 字符串（格式同 `Cookie` 头），未配置、无匹配或 URL 非 HTTPS 且不在 `manifest.domains` 内时返回 `null` |
 | `OuterBrowser` | sandbox OpenAPI 客户端，操作现有会话，提供导航、求解、内容、截图、输入、诊断及实例查询；见下文 |
 | `browser_http(ctx,url,options)` | 与 `http` 同形，但在真实浏览器中渲染取页；`options` 额外支持 `wait_ms`（导航后固定等待）、`wait_for`（等待 CSS 选择器出现）、`cookies`（`Cookie` 头字符串，转为 CDP Cookie）与 `user_agent`（UA override）；未配置浏览器时报错，不回退 `http` |
 | `browser_json(ctx,url,options)` | 浏览器取页后解析 JSON |

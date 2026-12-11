@@ -8,70 +8,71 @@ mod models;
 mod outer_browser;
 mod registry;
 mod runner;
+mod sandbox_boot;
 mod sql;
 mod warm;
 mod wasm;
 mod xpath;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::{env, path::PathBuf, sync::Arc, time::Duration};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let local_env = config::read_env_file(std::path::Path::new(".env"))?;
-    let setting = |name: &str| env::var(name).ok().or_else(|| local_env.get(name).cloned());
-    let port: u16 = setting("PORT").unwrap_or_else(|| "3201".into()).parse()?;
-    let host = setting("HOST").unwrap_or_else(|| "0.0.0.0".into());
-    let timeout_ms: u64 = setting("SCRIPT_TIMEOUT_MS")
-        .unwrap_or_else(|| "15000".into())
-        .parse()?;
-    let concurrency: usize = setting("MAX_CONCURRENCY")
-        .unwrap_or_else(|| "8".into())
-        .parse()?;
-    let source_budget: usize = setting("SEARCH_MAX_SOURCES")
-        .unwrap_or_else(|| "100".into())
-        .parse()?;
-    ensure!(
-        (100..=120000).contains(&timeout_ms),
-        "SCRIPT_TIMEOUT_MS must be 100..120000"
-    );
-    ensure!(
-        (1..=64).contains(&concurrency),
-        "MAX_CONCURRENCY must be 1..64"
-    );
-    ensure!(
-        (1..=1024).contains(&source_budget),
-        "SEARCH_MAX_SOURCES must be 1..1024"
-    );
-    let config = config::script_config(
-        &setting("SCRIPT_CONFIG").unwrap_or_else(|| "{}".into()),
-        setting("TMDB_API_KEY").as_deref(),
-    )?;
-    let clearance = match (setting("SANDBROWSER_URL"), setting("SANDBROWSER_SANDBOX")) {
-        (Some(url), Some(sandbox)) if !url.trim().is_empty() && !sandbox.trim().is_empty() => {
-            Some(Arc::new(clearance::ClearanceStore::new(
-                url.trim(),
-                setting("SANDBROWSER_TOKEN").unwrap_or_default().trim(),
-                sandbox.trim(),
-            )?))
+    // All settings come from one JSON file (default `config.json`), so a host
+    // file can be mounted straight into the container. An optional positional
+    // argument overrides the path.
+    let path = env::args().nth(1).unwrap_or_else(|| "config.json".into());
+    let settings = config::load(std::path::Path::new(&path))?;
+    let port = settings.port;
+    let host = settings.host.clone();
+    let timeout_ms = settings.script_timeout_ms;
+    let concurrency = settings.max_concurrency;
+    let source_budget = settings.search_max_sources;
+    let script_config = settings.script_config()?;
+    let sandbrowser_url = optional(&settings.sandbrowser.url);
+    let sandbrowser_token = settings.sandbrowser.token.clone();
+    let mut sandbrowser_sandbox = optional(&settings.sandbrowser.sandbox);
+    // Compose starts both services together, so the sandbox ID is only known at
+    // runtime. Provision one when no explicit ID is configured.
+    if sandbrowser_sandbox.is_none()
+        && settings.sandbrowser.auto_sandbox
+        && let Some(url) = sandbrowser_url.as_deref()
+    {
+        let state = if settings.sandbrowser.sandbox_file.trim().is_empty() {
+            ".local/sandbrowser_sandbox".to_string()
+        } else {
+            settings.sandbrowser.sandbox_file.trim().to_string()
+        };
+        let state = std::path::Path::new(&state);
+        match sandbox_boot::ensure_running(url.trim(), sandbrowser_token.trim(), Some(state)).await
+        {
+            Ok(id) => {
+                eprintln!("sandbrowser auto-provisioned sandbox {id}");
+                sandbrowser_sandbox = Some(id);
+            }
+            Err(error) => eprintln!("sandbrowser auto-provision skipped: {error:#}"),
         }
+    }
+    let clearance = match (sandbrowser_url.as_deref(), sandbrowser_sandbox.as_deref()) {
+        (Some(url), Some(sandbox)) => Some(Arc::new(clearance::ClearanceStore::new(
+            url.trim(),
+            sandbrowser_token.trim(),
+            sandbox.trim(),
+        )?)),
         _ => None,
     };
     let clearance_enabled = clearance.is_some();
-    let cookies = match setting("COOKIE_FILE").filter(|path| !path.trim().is_empty()) {
+    let cookies = match optional(&settings.cookie_file) {
         Some(path) => Some(Arc::new(clearance::CookieJar::load(std::path::Path::new(
-            path.trim(),
+            &path,
         ))?)),
         None => None,
     };
-    let sandbrowser_url = setting("SANDBROWSER_URL");
-    let sandbrowser_sandbox = setting("SANDBROWSER_SANDBOX");
-    let sandbrowser_token = setting("SANDBROWSER_TOKEN").unwrap_or_default();
-    let cdp_url = setting("CDP_URL");
-    let cdp_token = setting("CDP_TOKEN");
+    let cdp_url = optional(&settings.cdp.url);
+    let cdp_token = optional(&settings.cdp.token);
     let outer_browser = sandbrowser_url
         .as_deref()
-        .filter(|url| !url.trim().is_empty())
         .map(|url| {
             outer_browser::OuterBrowser::new(
                 url,
@@ -89,15 +90,16 @@ async fn main() -> Result<()> {
         cdp_token.as_deref(),
         Duration::from_millis(timeout_ms),
     )?;
-    let directory = PathBuf::from(setting("SCRIPTS_DIR").unwrap_or_else(|| "scripts".into()));
-    let sql = setting("SQL_DATABASE_URL")
-        .filter(|url| !url.trim().is_empty())
-        .map(|url| Arc::new(sql::SqlSettings { url }));
+    let directory = if settings.scripts_dir.trim().is_empty() {
+        PathBuf::from("scripts")
+    } else {
+        PathBuf::from(settings.scripts_dir.trim())
+    };
+    let sql = optional(&settings.sql_database_url).map(|url| Arc::new(sql::SqlSettings { url }));
     // When a directory is configured, detail responses download their images
     // there and rewrite the fields to same-origin `/images/{file}` paths.
-    let images = setting("IMAGE_CACHE_DIR")
-        .filter(|dir| !dir.trim().is_empty())
-        .map(|dir| images::ImageCache::new(PathBuf::from(dir.trim()), Duration::from_secs(15)))
+    let images = optional(&settings.image_cache_dir)
+        .map(|dir| images::ImageCache::new(PathBuf::from(dir), Duration::from_secs(15)))
         .transpose()?
         .map(Arc::new);
     let state = Arc::new(
@@ -105,10 +107,11 @@ async fn main() -> Result<()> {
             directory,
             Duration::from_millis(timeout_ms),
             concurrency,
-            setting("ADMIN_TOKEN").filter(|s| !s.is_empty()),
-            config,
+            optional(&settings.admin_token),
+            script_config,
         )?
         .with_source_budget(source_budget)
+        .with_search_timeout(Duration::from_millis(settings.search_timeout_ms))
         .with_clearance(clearance)
         .with_cookies(cookies)
         .with_browser(browser.map(Arc::new))
@@ -116,13 +119,13 @@ async fn main() -> Result<()> {
         .with_sql(sql)
         .with_images(images),
     );
-    if let Some(path) = setting("CLEARANCE_WARM_FILE").filter(|path| !path.trim().is_empty()) {
+    if let Some(path) = optional(&settings.clearance_warm_file) {
         if !clearance_enabled {
             eprintln!(
                 "CLEARANCE_WARM_FILE is set but clearance is disabled (set SANDBROWSER_URL and SANDBROWSER_SANDBOX); skipping warm-up"
             );
         } else {
-            match warm::WarmConfig::load(std::path::Path::new(path.trim())) {
+            match warm::WarmConfig::load(std::path::Path::new(&path)) {
                 Ok(config) => {
                     eprintln!(
                         "clearance warm-up enabled: {} target(s) every {}s",
@@ -152,4 +155,10 @@ async fn main() -> Result<()> {
         })
         .await?;
     Ok(())
+}
+
+/// Treat an absent or whitespace-only string setting as unset.
+fn optional(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_string())
 }

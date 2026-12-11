@@ -1,0 +1,27 @@
+{
+  "host": "0.0.0.0",
+  "port": 3201,
+  "script_timeout_ms": 120000,
+  "search_timeout_ms": 10000,
+  "max_concurrency": 8,
+  "search_max_sources": 100,
+  "scripts_dir": "scripts",
+  "admin_token": "dev-media-admin-token",
+  "tmdb_api_key": "",
+  "script_config": {},
+  "sandbrowser": {
+    "url": "http://sandbrowser:8000",
+    "token": "dev-admin-token",
+    "sandbox": "",
+    "auto_sandbox": true,
+    "sandbox_file": "/data/sandbrowser_sandbox"
+  },
+  "cdp": {
+    "url": "",
+    "token": ""
+  },
+  "cookie_file": "",
+  "sql_database_url": "postgres://postgres:postgres@r18db:5432/r18?sslmode=disable",
+  "image_cache_dir": "/data/images",
+  "clearance_warm_file": ""
+}

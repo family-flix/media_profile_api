@@ -27,6 +27,9 @@ use tokio::{sync::Semaphore, task::JoinSet};
 pub struct AppState {
     pub registry: Registry,
     timeout: Duration,
+    /// Per-source deadline for a non-streaming aggregate search. Much shorter
+    /// than `timeout` so a slow/hung source cannot hold the whole response.
+    search_timeout: Duration,
     slots: Arc<Semaphore>,
     admin_token: Option<String>,
     config: Value,
@@ -57,6 +60,7 @@ impl AppState {
         Ok(Self {
             registry: Registry::new(directory)?,
             timeout,
+            search_timeout: timeout,
             slots: Arc::new(Semaphore::new(concurrency)),
             admin_token,
             config,
@@ -72,6 +76,13 @@ impl AppState {
 
     pub fn with_source_budget(mut self, budget: usize) -> Self {
         self.source_budget = budget;
+        self
+    }
+
+    /// Bound each source of a non-streaming aggregate search. Clamped to the
+    /// script timeout so a larger value cannot exceed the per-script deadline.
+    pub fn with_search_timeout(mut self, timeout: Duration) -> Self {
+        self.search_timeout = timeout.min(self.timeout);
         self
     }
 
@@ -309,6 +320,7 @@ async fn invoke(
     script: Script,
     operation: String,
     mut input: Value,
+    timeout: Duration,
 ) -> (Script, Duration, Result<Value, String>) {
     let started = Instant::now();
     let source = script.manifest.id.clone();
@@ -328,7 +340,6 @@ async fn invoke(
                 );
             }
         };
-    let timeout = state.timeout;
     let services = runner::RunServices {
         clearance: state.clearance.clone(),
         cookies: state.cookies.clone(),
@@ -468,6 +479,7 @@ async fn search_for(
 ) -> Result<Response, ApiError> {
     let plan = plan_search(&state, resource, &query).await?;
     let operation = format!("{resource}.search");
+    let search_timeout = state.search_timeout;
     let mut tasks = JoinSet::new();
     for script in plan.scripts {
         tasks.spawn(invoke(
@@ -475,6 +487,7 @@ async fn search_for(
             script,
             operation.clone(),
             json!({"keyword":plan.keyword,"page":plan.page,"include_adult":plan.include_adult}),
+            search_timeout,
         ));
     }
     let mut results = Vec::new();
@@ -524,6 +537,7 @@ async fn search_ws(
 
 async fn run_search_ws(mut socket: WebSocket, state: Arc<AppState>, plan: SearchPlan) {
     let operation = String::from("media.search");
+    let search_timeout = state.search_timeout;
     let mut tasks = JoinSet::new();
     for script in plan.scripts {
         tasks.spawn(invoke(
@@ -531,6 +545,7 @@ async fn run_search_ws(mut socket: WebSocket, state: Arc<AppState>, plan: Search
             script,
             operation.clone(),
             json!({"keyword":plan.keyword,"page":plan.page,"include_adult":plan.include_adult}),
+            search_timeout,
         ));
     }
     let mut list = Vec::new();
@@ -630,11 +645,13 @@ async fn details_for(
         )));
     }
     let images = state.images.clone();
+    let timeout = state.timeout;
     let (_, _, result) = invoke(
         state,
         script,
         format!("{resource}.details"),
         json!({"id":query.id}),
+        timeout,
     )
     .await;
     let mut data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
@@ -695,11 +712,13 @@ async fn details_url_for(
         ));
     }
     let images = state.images.clone();
+    let timeout = state.timeout;
     let (_, _, result) = invoke(
         state,
         script,
         format!("{resource}.url"),
         json!({"url":url.as_str()}),
+        timeout,
     )
     .await;
     let mut data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
@@ -770,11 +789,13 @@ async fn fragment_for(
         )));
     }
     let images = state.images.clone();
+    let timeout = state.timeout;
     let (_, _, result) = invoke(
         state,
         script,
         format!("{resource}.fragment"),
         Value::Object(input),
+        timeout,
     )
     .await;
     let mut data = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
@@ -849,11 +870,13 @@ async fn performer_works(
             query.source
         )));
     }
+    let timeout = state.timeout;
     let (script, elapsed, result) = invoke(
         state,
         script,
         "performer.works".to_string(),
         json!({"id":query.id, "page":query.page}),
+        timeout,
     )
     .await;
     let results = result.map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;

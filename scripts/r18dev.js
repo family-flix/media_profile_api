@@ -186,19 +186,41 @@ function scene_by_content_id(id) {
   });
 }
 
+// Normalize a printed code to the form the indexed lookups compare against:
+// "IPX-359" / "ipx359" → "ipx359".
+function code_key(keyword) {
+  const code = jav_code(keyword);
+  return code ? code.replace(/-/g, "").toLowerCase() : null;
+}
+
 export function search(ctx) {
   const keyword = String(ctx.keyword ?? "").trim();
   if (!keyword) return [];
   const page = Number(ctx.page) > 0 ? Number(ctx.page) : 1;
   const limit = Math.min(page * 20, 300);
-  const rows = sql_query(
-    `SELECT content_id, dvd_id, title_ja, title_en, release_date::text AS release_date,
-       jacket_full_url, service_code
-     FROM derived_video
-     WHERE (title_ja ILIKE $1 OR title_en ILIKE $1 OR UPPER(dvd_id)=UPPER($2))
-     ORDER BY release_date DESC NULLS LAST LIMIT $3`,
-    ["%" + keyword + "%", keyword, limit],
-  );
+  // A JAV code (e.g. `IPX-359`) matches the indexed expressions
+  // `lower(replace(dvd_id,'-',''))` and `lower(content_id)` exactly, so this
+  // becomes a bitmap index scan instead of a full scan of the ~2M-row table.
+  // Anything that is not a recognisable code falls back to a title substring
+  // search (which the pg_trgm GIN indexes accelerate).
+  const code = code_key(keyword);
+  const rows = code
+    ? sql_query(
+        `SELECT content_id, dvd_id, title_ja, title_en, release_date::text AS release_date,
+           jacket_full_url, service_code
+         FROM derived_video
+         WHERE lower(replace(dvd_id,'-','')) = $1 OR lower(content_id) = $1
+         ORDER BY release_date DESC NULLS LAST LIMIT $2`,
+        [code, limit],
+      )
+    : sql_query(
+        `SELECT content_id, dvd_id, title_ja, title_en, release_date::text AS release_date,
+           jacket_full_url, service_code
+         FROM derived_video
+         WHERE (title_ja ILIKE $1 OR title_en ILIKE $1)
+         ORDER BY release_date DESC NULLS LAST LIMIT $2`,
+        ["%" + keyword + "%", limit],
+      );
   const seen = new Set();
   const unique = [];
   for (const row of rows || []) {

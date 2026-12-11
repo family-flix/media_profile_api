@@ -1333,3 +1333,11 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - **前端**：`frontend/view.mjs` 的 `safeURL` 改为 `new URL(value, location.origin)`，使相对路径 `/images/...` 能基于同源解析渲染（绝对 URL 不变）。
 - **测试**：`src/images.rs` 新增 7 项（key 确定性与区分、仅收集图片字段、文件名校验、格式嗅探、缓存命中不改远程且无网络、无图片时无操作、未知文件名读取为 None）。全量 `cargo test --locked`：449 通过、1 项 `javdb` 失败（工作区既有未提交改动，与本次无关）；`cargo fmt --check`、Clippy（`-D warnings`）通过；Node 85 项通过。
 - **范围**：仅在详情类接口触发；搜索与 `performer.works` 返回的海报仍是远程 URL，避免一次搜索触发大量下载。
+
+## r18db 数据库容器与 dump 同步（2026-12-11）
+
+- 参考 [javstash/R18dev_SQL](https://github.com/javstash/R18dev_SQL) 的 docker 方案，把 r18.dev 的 PostgreSQL 与 dump 同步做成镜像：新增 `docker/r18db/Dockerfile`（官方 `postgres:17.2-bookworm` 加 wget/ca-certificates/gzip，构建为 `r18db:local`）与 `docker/r18db/setup_db.sh`。
+- `setup_db.sh` 先用 `pg_isready` 等待数据库，再 `wget -N https://r18.dev/dumps/latest` 到持久卷 `/dump/latest`；若 dump 未变化且 `r18` 库已存在则跳过；否则终止该库现有连接、`DROP`/`CREATE DATABASE r18`，以 `zcat | psql -v ON_ERROR_STOP=1` 导入。可在数据库容器内执行 `docker exec -it r18db /setup_db.sh`，或以一次性服务 `docker compose run --rm r18db-sync` 刷新。
+- `docker-compose.yml` 新增 `r18db`（命名卷 `r18db-data`、`r18db-dump`；宿主端口 `127.0.0.1:5433`，可用 `R18DB_PORT` 覆盖；`pg_isready` 健康检查）与一次性 `r18db-sync`（`depends_on: r18db condition: service_healthy`，`restart: "no"`，同镜像覆盖 entrypoint）。`media` 服务增加对 `r18db` 的 `service_started` 依赖。
+- `config.example.json` 的 `sql_database_url` 改为 Compose 内置地址 `postgres://postgres:postgres@r18db:5432/r18?sslmode=disable`；宿主机直接运行 API 时用 `127.0.0.1:5433`（与 `r18db` 暴露端口一致）。README 的 Compose 说明与配置表同步更新。
+- 验证：`docker compose config -q` 通过；本机 Docker daemon 未运行（OrbStack 未启动），镜像构建与真实 dump 导入/查询未在本环境实测。
