@@ -60,7 +60,7 @@ schemas.PerformerSummary = object({
   ethnicity: nullable(string), country: nullable(string), eye_color: nullable(string), hair_color: nullable(string),
   height: nullable(integer), weight: nullable(integer), measurements: nullable(string), tattoos: nullable(string), piercings: nullable(string), overview: nullable(string),
 });
-schemas.PerformerDetails = combine("PerformerSummary", object({ warnings: strings }));
+schemas.PerformerDetails = combine("PerformerSummary", object({ works: array("MediaSummary"), warnings: strings }));
 schemas.PerformerLink = object({ id: nullable(string), name: nullable(string), image: nullable(string) });
 const gallery_properties = {
   id: string, source: string, adult: boolean, title: nullable(string), homepage: nullable(string), overview: nullable(string),
@@ -84,6 +84,11 @@ for (const resource of ["Media", "Performer"]) {
 for (const resource of ["Media", "Performer", "Gallery", "Image"]) {
   schemas[`${resource}DetailsResponse`] = envelope(ref(`${resource}Details`));
 }
+schemas.PerformerWorksData = object({
+  page: { ...integer, minimum: 1, maximum: 50 }, returned_results: integer, results: array("MediaSummary"),
+  total_results: only_null, total_pages: only_null, source: string, source_version: string, elapsed_ms: integer,
+});
+schemas.PerformerWorksResponse = envelope(ref("PerformerWorksData"));
 schemas.WsSource = combine("SourceStatus", object({ type: { type: "string", enum: ["source"] }, results: array("MediaSummary") }));
 schemas.WsDone = object({
   type: { type: "string", enum: ["done"] }, page: integer, returned_results: integer, results: array("MediaSummary"),
@@ -92,7 +97,7 @@ schemas.WsDone = object({
 schemas.SearchFrame = { oneOf: [ref("WsSource"), ref("WsDone")] };
 const capabilities = Object.fromEntries(["media", "performer", "gallery", "image"].map(resource => [resource, {
   ...strings, minItems: 1, uniqueItems: true,
-  items: { type: "string", enum: ["media", "performer"].includes(resource) ? ["search", "details", "url", "fragment"] : ["details", "url", "fragment"] },
+  items: { type: "string", enum: resource === "performer" ? ["search", "details", "url", "fragment", "works"] : ["media"].includes(resource) ? ["search", "details", "url", "fragment"] : ["details", "url", "fragment"] },
 }]));
 schemas.Manifest = object({
   id: { ...string, pattern: "^[a-z0-9_-]{1,64}$" }, name: string, version: string,
@@ -131,6 +136,7 @@ const parameters = {
   Id: { name: "id", in: "query", required: true, description: "原样使用搜索结果中的 id；最长 2048 UTF-8 字节。", schema: { type: "string", minLength: 1, maxLength: 2048 } },
   Url: { name: "url", in: "query", required: true, description: "该来源声明的精确域名上的绝对 HTTPS URL，无用户名密码；最长 2048 UTF-8 字节。", schema: { type: "string", format: "uri", pattern: "^https://", maxLength: 2048 } },
   ScriptId: { name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-z0-9_-]{1,64}$" } },
+  FileId: { name: "file", in: "path", required: true, description: "本地图片缓存文件名（源 URL 的确定性哈希加扩展名）。", schema: { type: "string", pattern: "^[a-f0-9]+\\.[a-z0-9]+$" } },
 };
 const parameter = name => ({ $ref: `#/components/parameters/${name}` });
 const search_parameters = ["Keyword", "KeywordAlias", "Sources", "SearchSource", "SearchPlatform", "Page", "IncludeAdult", "Language"].map(parameter);
@@ -173,6 +179,18 @@ for (const [resource, type, label] of [["media", "Media", "媒体"], ["performer
     });
   }
 }
+add("/performer/works", "get", {
+  operationId: "listPerformerWorks", tags: ["演员"], summary: "分页列出演员关联作品",
+  description: "来源必须声明 performer.works 能力；source 或 platform 至少提供一个。page 为 1–50，每页条数由来源决定（r18dev 每页 20 条、按发行日期倒序）。",
+  parameters: ["Source", "Platform", "Id", "Page"].map(parameter),
+  responses: { 200: response("关联作品（媒体摘要）列表。", "PerformerWorksResponse"), ...errors([400, 404, 500, 502]) },
+});
+add("/images/{file}", "get", {
+  operationId: "getCachedImage", tags: ["服务"], summary: "读取详情图片本地缓存",
+  description: "配置 image_cache_dir 后，详情接口下载的图片以源 URL 的确定性哈希文件名缓存于此；未配置或文件不存在返回 404。",
+  parameters: [parameter("FileId")],
+  responses: { 200: { description: "缓存的图片字节，Content-Type 为图片原始类型。", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } }, 404: { description: "缓存未启用或文件不存在。" } },
+}, false);
 add("/ws/search", "get", {
   operationId: "streamMediaSearch", tags: ["实时搜索"], summary: "WebSocket 实时媒体搜索",
   description: "需 WebSocket 客户端，Swagger UI 的 HTTP Execute 无法完成会话。连接参数与 /search 相同，先校验后升级；每个来源完成推送 source 帧（失败时 error 非空、results 为空），最终推送 done 帧并关闭。done.results 排序与同步搜索一致，all_failed 表示全部来源失败。消息结构见 SearchFrame。",

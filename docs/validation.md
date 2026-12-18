@@ -1350,3 +1350,10 @@ C-36 之后剩余的声明式规则中，一批场景规则因三类转换器缺
 - **契约层**：`src/api.rs` 的 `SearchQuery` 新增可选 `language`（默认 `en-US`，校验 1..32 字符无控制符），经 `SearchPlan` 传入 `media.search` 的 ctx（同步 `/search` 与 `/ws/search` 均生效）。OpenAPI 生成器新增 `Language` 查询参数并重新生成 `docs/openapi.*`；README 搜索/WebSocket/r18dev 段落同步说明。
 - **测试**：`src/runner/tests/r18dev.rs` 的搜索测试改为断言合并、同 `dvd_id` 不同标题不合并、`language=ja-JP` 取日文名，r18dev 共 12 项；`src/api/tests.rs` 新增 `search_forwards_language_with_en_us_default`。全量 `cargo test --locked`：454 通过、1 项既有 `javdb` 失败（与本次无关）；`cargo fmt --check`、Clippy（`-D warnings`）、Node 85 项通过。
 - **真机验证**（重建 `media` 镜像并热更新脚本后）：`/api/search?sources=r18dev&keyword=IPX-359` → 1 条（英文 title + 日文 original_title，`sources[0].version=1.1.0`）；`language=ja-JP`/`lang=ja` → 日文 title；`keyword=SS-012` → 5 条不同作品，未被错误合并。
+
+## r18dev 演员详情与内联作品列表（2026-12-18）
+
+- **能力**：`scripts/r18dev.js`（v1.2.0）声明 `performer: ["search", "details", "url", "works"]`；抽出 `actress_summary` 与 `works_page`，新增 `performer_details`（按数字 ID 或姓名解析演员，返回演员摘要 + `works` 第一页最新 20 条 + `warnings: []`）与 `performer_url`（解析 r18.dev 演员列表链接 `?id=<数字>`）。`performer.search` 与 `performer.works` 行为不变。
+- **契约层**：`src/models.rs` 的 `PerformerDetails` 新增 `works: Vec<MediaSummary>`（默认空，校验每条作品摘要，上限 500 条）；OpenAPI 生成器补充 `PerformerDetails.works`、`PerformerWorksData`/`PerformerWorksResponse`、`/performer/works` 路由、能力枚举中的 `performer.works`，并同步补上缺失的 `GET /images/{file}` 路由文档后重新生成 `docs/openapi.*`（46 个操作与 axum 一致、20 个模型 schema 与 Rust 一致）。
+- **前端**：`frontend/view.mjs` 在演员详情中渲染 `works` 为“关联作品”卡片网格（点击以 media 资源打开作品详情，`model.openDetails(item, "media")` 新增可选资源覆盖参数）；`frontend/style.css` 新增 `.works-grid`。
+- **测试**：`src/runner/tests/r18dev.rs` 新增 4 项（按数字 ID 详情 + 内联 works 映射、按姓名详情、未知演员报错、performer.url 解析）；`src/models/tests.rs` 增加 `works` 默认空、合法作品注入 `source` 与非法作品拒绝断言。`cargo test --locked r18dev` 16 项通过；Node 85 项通过（含 `frontend/model.test.mjs` 与 `src/runtime/core.test.mjs`）。

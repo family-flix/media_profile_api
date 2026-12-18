@@ -158,6 +158,22 @@ fn performer_models_inject_identity_normalize_gender_and_validate_fields() {
     assert_eq!(output["name"], "Jane Doe");
     assert_eq!(output["aliases"], json!(["JD"]));
     assert_eq!(output["warnings"], json!([]));
+    assert_eq!(output["works"], json!([]));
+    let mut with_works = performer();
+    with_works["works"] = json!([{
+        "id":"w1","title":"Work","media_type":"movie",
+        "homepage":"https://example.com/w/1",
+        "poster_path":"https://example.com/w1.jpg"
+    }]);
+    let output = normalize_resource("performer", "details", with_works, &manifest()).unwrap();
+    assert_eq!(output["works"][0]["id"], "w1");
+    assert_eq!(output["works"][0]["source"], "fixture");
+    let mut bad_work = performer();
+    bad_work["works"] = json!([{
+        "id":"","title":"Work","media_type":"movie",
+        "homepage":"https://example.com/w/1"
+    }]);
+    assert!(normalize_resource("performer", "details", bad_work, &manifest()).is_err());
     for (field, bad_value) in [
         ("name", json!("")),
         ("id", json!(1)),

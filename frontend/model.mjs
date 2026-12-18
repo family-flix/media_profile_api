@@ -278,11 +278,11 @@ export class MediaModel {
     return params.toString();
   }
 
-  async openDetails(item) {
+  async openDetails(item, resourceOverride = null) {
     this.detailController?.abort();
     const controller = new AbortController();
     this.detailController = controller;
-    const resource = this.state.query?.resource || this.state.draft.resource;
+    const resource = resourceOverride || this.state.query?.resource || this.state.draft.resource;
     const path = resource === "media" ? "/details" : `/${resource}/details`;
     this.state.detail = { open: true, item, loading: true, error: "", data: null, seasonIndex: 0, resource };
     this.emit("detail");

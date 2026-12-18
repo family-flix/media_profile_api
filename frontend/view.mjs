@@ -56,6 +56,11 @@ export class MediaView {
 
   sourceName(id) { return this.model.state.scripts.find(script => script.id === id)?.name || id; }
 
+  performerDetailsSupported(source) {
+    const script = this.model.state.scripts.find(entry => entry.id === source);
+    return Boolean(script?.capabilities?.performer?.includes("details"));
+  }
+
   bind() {
     const refs = this.refs;
     refs["search-form"].addEventListener("submit", event => {
@@ -326,7 +331,7 @@ export class MediaView {
     const poster = node("span", "result-poster", null, { class: "poster-wrap" });
     poster.append(image(posterOf(item), "result-poster-image"));
     if (item.vote_average != null) poster.append(node("span", "result-score", Number(item.vote_average).toFixed(1), { class: "score" }));
-    card.append(poster, node("span", "result-title", name, { class: "card-title", title: name }), node("span", "result-metadata", [date(item)?.slice(0, 4), kind, item.adult ? "成人" : ""].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "result-source", this.sourceName(item.source), { class: "card-source" }));
+    card.append(poster, node("span", "result-title", name, { class: "card-title", title: name }), node("span", "result-metadata", [date(item)?.slice(0, 4), kind, item.adult ? "成人" : ""].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "result-id", `ID ${item.id}`, { class: "card-id", title: item.id }), node("span", "result-source", this.sourceName(item.source), { class: "card-source" }));
     return card;
   }
 
@@ -369,7 +374,7 @@ export class MediaView {
     const original = item.original_name || item.original_title;
     if (original && original !== title(item)) titleBlock.append(node("p", "detail-original-title", original, { class: "detail-original" }));
     const metadata = node("div", "detail-metadata", null, { class: "detail-meta" });
-    const tags = [this.sourceName(item.source), typeName(item.media_type), item.catalog_number ? `编号 ${item.catalog_number}` : "", date(item), item.runtime != null ? `${item.runtime} 分钟` : "", (item.origin_country || []).join(" / "), ...(item.genres || []).map(genre => genre.name), ...(item.production_companies || []).map(company => company.name), item.adult ? "成人内容" : ""];
+    const tags = [this.sourceName(item.source), typeName(item.media_type), item.id ? `ID ${item.id}` : "", item.catalog_number ? `编号 ${item.catalog_number}` : "", date(item), item.runtime != null ? `${item.runtime} 分钟` : "", (item.origin_country || []).join(" / "), ...(item.genres || []).map(genre => genre.name), ...(item.production_companies || []).map(company => company.name), item.adult ? "成人内容" : ""];
     for (const tag of tags.filter(Boolean)) metadata.append(node("span", "detail-metadata-item", tag));
     if (item.vote_average != null) metadata.append(node("span", "detail-rating", `评分 ${Number(item.vote_average).toFixed(1)}`, { class: "detail-rating" }));
     titleBlock.append(metadata);
@@ -392,11 +397,23 @@ export class MediaView {
       body.append(node("h3", "cast-heading", "演职员", { class: "detail-subheading" }));
       const strip = node("div", "cast-strip", null, { class: "cast-strip" });
       for (const person of cast) {
-        const figure = node("div", "cast-person", null, { class: "cast-person" });
+        const identifier = person.id || person.name;
+        const canOpen = Boolean(identifier) && this.performerDetailsSupported(item.source);
+        const figure = canOpen
+          ? node("button", "cast-person", null, { type: "button", class: "cast-person cast-button", "aria-label": `查看 ${person.name} 详情` })
+          : node("div", "cast-person", null, { class: "cast-person" });
         const avatar = node("div", "cast-avatar", null, { class: "cast-avatar" });
         avatar.append(image(person.profile_path, "cast-portrait", [...person.name][0]));
         figure.append(avatar, node("p", "cast-name", person.name, { class: "cast-name" }));
         if (person.character) figure.append(node("p", "cast-character", person.character, { class: "cast-role" }));
+        if (canOpen) {
+          figure.addEventListener("click", () => this.model.openDetails({
+            source: item.source,
+            id: identifier,
+            name: person.name,
+            image: person.profile_path || null,
+          }, "performer"));
+        }
         strip.append(figure);
       }
       body.append(strip);
@@ -468,7 +485,7 @@ export class MediaView {
     titleBlock.append(heading);
     if (resource === "performer" && item.disambiguation) titleBlock.append(node("p", "detail-disambiguation", item.disambiguation, { class: "detail-original" }));
     const metadata = node("div", "detail-metadata", null, { class: "detail-meta" });
-    const tags = [this.sourceName(item.source), resourceLabel(resource), item.adult ? "成人内容" : "", item.catalog_number ? `编号 ${item.catalog_number}` : ""];
+    const tags = [this.sourceName(item.source), resourceLabel(resource), item.id ? `ID ${item.id}` : "", item.adult ? "成人内容" : "", item.catalog_number ? `编号 ${item.catalog_number}` : ""];
     if (resource === "performer") {
       tags.push(item.gender, date(item), item.death_date ? `卒于 ${item.death_date}` : "", item.country, item.ethnicity, item.eye_color, item.hair_color, item.height != null ? `${item.height} cm` : "", item.weight != null ? `${item.weight} kg` : "", item.measurements, item.tattoos ? `纹身：${item.tattoos}` : "", item.piercings ? `穿孔：${item.piercings}` : "");
     } else {
@@ -493,6 +510,21 @@ export class MediaView {
         const linkList = node("div", "detail-links", null, { class: "detail-links" });
         for (const url of item.urls) linkList.append(link(url, "detail-external-link", url, "detail-external-link"));
         body.append(linkList);
+      }
+      const works = item.works || [];
+      if (works.length) {
+        body.append(node("h3", "works-heading", "关联作品", { class: "detail-subheading" }));
+        const grid = node("div", "works-grid", null, { class: "works-grid" });
+        for (const work of works) {
+          const name = title(work);
+          const card = node("button", "work-card", null, { type: "button", class: "media-card work-card", "aria-label": `查看《${name}》详情，${this.sourceName(work.source)}` });
+          const poster = node("span", "work-poster", null, { class: "poster-wrap" });
+          poster.append(image(posterOf(work), "work-poster-image"));
+          card.append(poster, node("span", "work-title", name, { class: "card-title", title: name }), node("span", "work-metadata", [date(work)?.slice(0, 4), work.catalog_number].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "work-id", `ID ${work.id}`, { class: "card-id", title: work.id }));
+          card.addEventListener("click", () => this.model.openDetails(work, "media"));
+          grid.append(card);
+        }
+        body.append(grid);
       }
     } else {
       if (item.tags?.length) {

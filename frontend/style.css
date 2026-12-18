@@ -94,6 +94,7 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .score { position: absolute; right: 7px; bottom: 7px; padding: 3px 6px; border-radius: 4px; background: #193030e8; color: #f3dfab; font-size: 11px; font-weight: 650; }
 .card-title { display: block; font-size: 14px; line-height: 1.5; font-weight: 550; margin-top: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta { display: block; color: var(--muted); font-size: 11px; margin-top: 5px; line-height: 1.6; }
+.card-id { display: block; font-size: 10px; color: var(--muted); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .card-source { display: block; font-size: 11px; color: var(--accent); margin-top: 4px; }
 .ordering-note { color: var(--muted); font-size: 11px; line-height: 1.6; margin: 10px 0 0; }
 .empty-state { display: grid; place-content: center; text-align: center; width: 100%; min-height: 175px; border: 1px dashed #c1cece; border-radius: 7px; color: var(--muted); padding: 25px; }
@@ -127,11 +128,15 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .detail-subheading { font-size: 13px; margin: 26px 0 13px; font-weight: 600; }
 .cast-strip { display: flex; gap: 18px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; }
 .cast-person { flex: 0 0 58px; text-align: center; }
+.cast-button { border: 0; padding: 0; background: none; }
+.cast-button:hover .cast-name { color: var(--accent); }
 .cast-avatar { height: 48px; width: 48px; margin: 0 auto 8px; overflow: hidden; border-radius: 50%; background: #d2dddd; }
 .cast-avatar .poster-fallback { font-size: 18px; }
 .cast-name { font-size: 11px; line-height: 1.5; margin: 0; }
 .cast-role { font-size: 10px; line-height: 1.5; color: var(--muted); margin: 3px 0 0; }
 .detail-links { display: flex; gap: 18px; margin-top: 22px; font-size: 12px; align-items: center; flex-wrap: wrap; }
+.works-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 16px 12px; }
+.works-grid .media-card { flex: initial; }
 .detail-poster-zoomable { cursor: zoom-in; }
 .detail-poster-zoomable.is-open { cursor: zoom-out; }
 .detail-poster-zoomable:hover { box-shadow: 0 5px 16px #1f3e3e23; }

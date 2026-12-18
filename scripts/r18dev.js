@@ -8,12 +8,12 @@
 import { cookie_config_schema, item, sql_query } from "@media/core";
 
 export const manifest = {
-  id: "r18dev", name: "R18.dev (数据库)", version: "1.1.0",
+  id: "r18dev", name: "R18.dev (数据库)", version: "1.2.0",
   category: "adult", domains: ["r18.dev"],
   default_enabled: false,
   capabilities: {
     media: ["search", "details", "url", "fragment"],
-    performer: ["search", "works"],
+    performer: ["search", "details", "url", "works"],
   },
 };
 export { cookie_config_schema as config_schema };
@@ -115,7 +115,7 @@ function scene_by_content_id(id) {
   const overview = video.comment_en || video.comment_mt || video.comment_ja;
 
   const actresses = sql_query(
-    `SELECT A.name_kanji, A.name_romaji FROM derived_video_actress VA
+    `SELECT A.id, A.name_kanji, A.name_romaji, A.image_url FROM derived_video_actress VA
      LEFT JOIN derived_actress A ON VA.actress_id=A.id
      WHERE VA.content_id=$1 ORDER BY VA.ordinality ASC`,
     [id],
@@ -160,7 +160,13 @@ function scene_by_content_id(id) {
   for (const actress of actresses || []) {
     const name = actress.name_romaji || actress.name_kanji;
     if (!name) continue;
-    cast.push({ id: null, name, order: cast.length, character: null, profile_path: null });
+    cast.push({
+      id: actress.id != null ? String(actress.id) : null,
+      name,
+      order: cast.length,
+      character: null,
+      profile_path: actress_image(actress.image_url),
+    });
   }
   const crew = (directors || [])
     .map(director => director.name_romaji || director.name_kanji)
@@ -321,6 +327,37 @@ function resolve_actress_id(input) {
   return hit ? hit.id : null;
 }
 
+// Map one derived_actress row to the performer summary shape shared by search
+// and details. Returns null when the row has no usable name.
+function actress_summary(row) {
+  const name = row.name_romaji || row.name_kanji || row.name_kana;
+  if (!name) return null;
+  const aliases = [row.name_kanji, row.name_kana, row.name_romaji].filter(
+    (value, index, all) => value && value !== name && all.indexOf(value) === index,
+  );
+  return {
+    id: String(row.id),
+    name,
+    disambiguation: null,
+    aliases,
+    urls: [actress_page_url(row.id)],
+    image: actress_image(row.image_url),
+    gender: null,
+    birth_date: null,
+    death_date: null,
+    ethnicity: null,
+    country: null,
+    eye_color: null,
+    hair_color: null,
+    height: null,
+    weight: null,
+    measurements: null,
+    tattoos: null,
+    piercings: null,
+    overview: null,
+  };
+}
+
 export function performer_search(ctx) {
   const keyword = String(ctx.keyword ?? "").trim();
   if (!keyword) return [];
@@ -335,41 +372,14 @@ export function performer_search(ctx) {
   );
   const out = [];
   for (const row of rows || []) {
-    const name = row.name_romaji || row.name_kanji || row.name_kana;
-    if (!name) continue;
-    const aliases = [row.name_kanji, row.name_kana, row.name_romaji].filter(
-      (value, index, all) => value && value !== name && all.indexOf(value) === index,
-    );
-    out.push({
-      id: String(row.id),
-      name,
-      disambiguation: null,
-      aliases,
-      urls: [actress_page_url(row.id)],
-      image: actress_image(row.image_url),
-      gender: null,
-      birth_date: null,
-      death_date: null,
-      ethnicity: null,
-      country: null,
-      eye_color: null,
-      hair_color: null,
-      height: null,
-      weight: null,
-      measurements: null,
-      tattoos: null,
-      piercings: null,
-      overview: null,
-    });
+    const summary = actress_summary(row);
+    if (summary) out.push(summary);
   }
   return out;
 }
 
 // Lists a performer's media, newest first, 20 per page.
-export function performer_works(ctx) {
-  const actress_id = resolve_actress_id(ctx.id);
-  if (!actress_id) return [];
-  const page = Number(ctx.page) > 0 ? Math.min(Number(ctx.page), 50) : 1;
+function works_page(actress_id, page) {
   const rows = sql_query(
     `SELECT v.content_id, v.dvd_id, v.title_ja, v.title_en,
        v.release_date::text AS release_date, v.jacket_full_url, v.service_code
@@ -394,4 +404,34 @@ export function performer_works(ctx) {
     }));
   }
   return out;
+}
+
+export function performer_works(ctx) {
+  const actress_id = resolve_actress_id(ctx.id);
+  if (!actress_id) return [];
+  const page = Number(ctx.page) > 0 ? Math.min(Number(ctx.page), 50) : 1;
+  return works_page(actress_id, page);
+}
+
+// Performer details include basic actress metadata plus the newest page of
+// associated works (`works`, 20 items); use performer.works for paging further.
+export function performer_details(ctx) {
+  const actress_id = resolve_actress_id(ctx.id);
+  if (!actress_id) throw new Error("r18.dev 数据库中未找到该演员");
+  const row = first(sql_query(
+    "SELECT id, name_romaji, name_kanji, name_kana, image_url FROM derived_actress WHERE id::bigint=$1 LIMIT 1",
+    [actress_id],
+  ));
+  if (!row) throw new Error("r18.dev 数据库中未找到该演员");
+  const summary = actress_summary(row);
+  if (!summary) throw new Error("r18.dev 数据库中该演员缺少姓名");
+  return { ...summary, works: works_page(actress_id, 1), warnings: [] };
+}
+
+// Actress page URLs look like
+//    https://r18.dev/videos/vod/movies/list/?id=1041833&type=actress
+export function performer_url(ctx) {
+  const match = /[?&]id=(\d+)/.exec(String(ctx.url ?? ""));
+  if (!match) throw new Error("无法从链接中识别演员 ID");
+  return performer_details({ id: match[1] });
 }

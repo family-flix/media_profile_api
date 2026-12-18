@@ -206,6 +206,11 @@ pub struct PerformerSummary {
 pub struct PerformerDetails {
     #[serde(flatten)]
     pub summary: PerformerSummary,
+    /// A page of media associated with the performer. Sources that expose a
+    /// filmography (e.g. r18dev) return it inline with details; full paging is
+    /// available through performer.works.
+    #[serde(default)]
+    pub works: Vec<MediaSummary>,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -613,6 +618,10 @@ impl PerformerSummary {
 impl PerformerDetails {
     fn validate(&mut self, manifest: &Manifest) -> Result<()> {
         self.summary.validate(manifest)?;
+        ensure!(self.works.len() <= 500, "too many works");
+        for work in &mut self.works {
+            work.validate(manifest)?;
+        }
         warnings(&self.warnings)
     }
 }

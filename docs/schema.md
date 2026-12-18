@@ -98,7 +98,7 @@ movie/video 另有可选扩展 `catalog_number: string/null` 表示来源明确�
 
 演员、图库、图片各自使用独立模型（[src/models.rs](../src/models.rs)），不塞进 movie/video。它们都由 Rust 注入 `source`；成人来源把 `adult` 强制为 true。`id` 为来源字符串 ID，图片字段为完整 HTTP/HTTPS URL，日期为 `YYYY-MM-DD`，缺失值为 null。关联关系用来源 performer ID 保留，不自动匹配到其他来源。
 
-`Performer`（`GET /performer/search` 返回数组，`GET /performer/details` 与 `/performer/details/url`、`POST /performer/fragment` 返回单个对象，并附 `warnings`）：
+`Performer`（`GET /performer/search` 返回数组，`GET /performer/details` 与 `/performer/details/url`、`POST /performer/fragment` 返回单个对象，并附 `warnings` 与 `works`；`GET /performer/works` 以 `MediaSummary` 数组分页返回同一列表）：
 
 | 字段 | 类型 | 约定 |
 | --- | --- | --- |
@@ -113,6 +113,8 @@ movie/video 另有可选扩展 `catalog_number: string/null` 表示来源明确�
 | `ethnicity`、`country`、`eye_color`、`hair_color`、`measurements`、`tattoos`、`piercings` | string / null | 自由文本资料 |
 | `height`、`weight` | integer / null | 厘米 / 千克；未知为 null，不做换算 |
 | `overview` | string / null | 简介 |
+| `works` | MediaSummary[] | 仅详情入口返回：关联作品的第一页（当前 r18dev 为最新 20 条）；完整分页用 `GET /performer/works` |
+| `warnings` | string[] | 已取得资料但受限的说明（仅详情入口） |
 
 `Gallery`（`GET /gallery/details`、`/gallery/details/url`、`POST /gallery/fragment`）：
 

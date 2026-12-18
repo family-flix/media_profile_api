@@ -162,8 +162,8 @@ fn r18dev_details_by_content_id_falls_back_to_translation_and_maps_credits() {
             }
             if sql.contains("derived_video_actress") {
                 return Ok(json!([
-                    {"name_kanji":"杏","name_romaji":"Anzu"},
-                    {"name_kanji":"咲","name_romaji":null}
+                    {"id":101,"name_kanji":"杏","name_romaji":"Anzu","image_url":"anzu.jpg"},
+                    {"id":102,"name_kanji":"咲","name_romaji":null,"image_url":null}
                 ]));
             }
             if sql.contains("derived_video_director") {
@@ -215,10 +215,17 @@ fn r18dev_details_by_content_id_falls_back_to_translation_and_maps_credits() {
     assert_eq!(companies, ["Maker Inc", "Label Ltd"]);
     let cast = result["credits"]["cast"].as_array().unwrap();
     assert_eq!(cast.len(), 2);
+    assert_eq!(cast[0]["id"], "101");
     assert_eq!(cast[0]["name"], "Anzu");
     assert_eq!(cast[0]["order"], 0);
+    assert_eq!(
+        cast[0]["profile_path"],
+        "https://awsimgsrc.dmm.com/dig/mono/actjpgs/anzu.jpg"
+    );
+    assert_eq!(cast[1]["id"], "102");
     assert_eq!(cast[1]["name"], "咲");
     assert_eq!(cast[1]["order"], 1);
+    assert_eq!(cast[1]["profile_path"], Value::Null);
     assert_eq!(result["credits"]["crew"][0]["name"], "Director One");
     assert_eq!(result["credits"]["crew"][0]["job"], "Director");
 }
@@ -439,4 +446,128 @@ fn r18dev_performer_works_unknown_name_is_empty() {
     )
     .unwrap();
     assert!(result.as_array().unwrap().is_empty());
+}
+
+#[test]
+fn r18dev_performer_details_includes_summary_and_inline_works() {
+    let result = fixture_sql_run(
+        "r18dev",
+        "performer.details",
+        json!({"id":"1041833"}),
+        |sql, query| {
+            if sql.contains("derived_video_actress") {
+                assert_eq!(params(query), json!([1041833, 20, 0]));
+                return Ok(json!([
+                    {"content_id":"rki00178","dvd_id":"RKI-178","title_ja":"作品A","title_en":"Work A","release_date":"2024-03-01","jacket_full_url":"sample/rki00178","service_code":"mono"},
+                    {"content_id":"abp00123","dvd_id":"ABP-123","title_ja":"作品B","title_en":null,"release_date":null,"jacket_full_url":"mono/abp00123","service_code":"mono"}
+                ]));
+            }
+            assert!(sql.contains("FROM derived_actress"), "{sql}");
+            assert_eq!(params(query), json!([1041833]));
+            Ok(json!([{
+                "id":1041833,"name_romaji":"Nanami Misaki","name_kanji":"岬ななみ",
+                "name_kana":"みさきななみ","image_url":"misaki_nanami.jpg"
+            }]))
+        },
+    )
+    .unwrap();
+    assert_eq!(result["id"], "1041833");
+    assert_eq!(result["name"], "Nanami Misaki");
+    assert_eq!(result["source"], "r18dev");
+    assert_eq!(result["adult"], true);
+    assert_eq!(result["aliases"], json!(["岬ななみ", "みさきななみ"]));
+    assert_eq!(
+        result["urls"][0],
+        "https://r18.dev/videos/vod/movies/list/?id=1041833&type=actress"
+    );
+    assert_eq!(
+        result["image"],
+        "https://awsimgsrc.dmm.com/dig/mono/actjpgs/misaki_nanami.jpg"
+    );
+    assert_eq!(result["warnings"], json!([]));
+    let works = result["works"].as_array().unwrap();
+    assert_eq!(works.len(), 2);
+    assert_eq!(works[0]["id"], "rki00178");
+    assert_eq!(works[0]["source"], "r18dev");
+    assert_eq!(works[0]["adult"], true);
+    assert_eq!(works[0]["title"], "Work A");
+    assert_eq!(works[0]["catalog_number"], "RKI-178");
+    assert_eq!(
+        works[0]["poster_path"],
+        "https://pics.dmm.co.jp/sample/rki00178.jpg"
+    );
+    assert_eq!(works[1]["id"], "abp00123");
+    assert_eq!(works[1]["title"], "作品B");
+    assert_eq!(works[1]["release_date"], Value::Null);
+}
+
+#[test]
+fn r18dev_performer_details_accepts_a_name() {
+    let result = fixture_sql_run(
+        "r18dev",
+        "performer.details",
+        json!({"id":"Nanami Misaki"}),
+        |sql, query| {
+            if sql.contains("derived_video_actress") {
+                assert_eq!(params(query), json!([1041833, 20, 0]));
+                return Ok(json!([
+                    {"content_id":"rki00178","dvd_id":"RKI-178","title_ja":"作品A","title_en":"Work A","release_date":"2024-03-01","jacket_full_url":"sample/rki00178","service_code":"mono"}
+                ]));
+            }
+            if sql.contains("WHERE id::bigint=$1 LIMIT 1") {
+                assert_eq!(params(query), json!([1041833]));
+                return Ok(json!([{
+                    "id":1041833,"name_romaji":"Nanami Misaki","name_kanji":"岬ななみ",
+                    "name_kana":null,"image_url":null
+                }]));
+            }
+            assert!(sql.contains("FROM derived_actress"), "{sql}");
+            assert_eq!(params(query), json!(["Nanami Misaki"]));
+            Ok(json!([{"id":1041833}]))
+        },
+    )
+    .unwrap();
+    assert_eq!(result["id"], "1041833");
+    assert_eq!(result["name"], "Nanami Misaki");
+    assert_eq!(result["works"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn r18dev_performer_details_unknown_name_is_an_error() {
+    let error = fixture_sql_run(
+        "r18dev",
+        "performer.details",
+        json!({"id":"Nobody"}),
+        |sql, _query| {
+            assert!(sql.contains("FROM derived_actress"), "{sql}");
+            Ok(json!([]))
+        },
+    )
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("未找到该演员"), "{error:#}");
+}
+
+#[test]
+fn r18dev_performer_url_resolves_actress_id() {
+    let result = fixture_sql_run(
+        "r18dev",
+        "performer.url",
+        json!({"url":"https://r18.dev/videos/vod/movies/list/?id=1041833&type=actress"}),
+        |sql, query| {
+            if sql.contains("derived_video_actress") {
+                assert_eq!(params(query), json!([1041833, 20, 0]));
+                return Ok(json!([]));
+            }
+            assert!(sql.contains("WHERE id::bigint=$1 LIMIT 1"), "{sql}");
+            assert_eq!(params(query), json!([1041833]));
+            Ok(json!([{
+                "id":1041833,"name_romaji":"Nanami Misaki","name_kanji":"岬ななみ",
+                "name_kana":null,"image_url":null
+            }]))
+        },
+    )
+    .unwrap();
+    assert_eq!(result["id"], "1041833");
+    assert_eq!(result["name"], "Nanami Misaki");
+    assert!(result["works"].as_array().unwrap().is_empty());
 }

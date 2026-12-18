@@ -130,8 +130,9 @@ echo "Building image and restarting container..."
 run_remote_sudo "set -euo pipefail
 cd '$REMOTE_DIR/build'
 DOCKER_BUILDKIT=1 $DOCKER_BIN build -t media-profile-api:local .
+$DOCKER_BIN network inspect ${MEDIA_NETWORK:-media-profile-net} >/dev/null 2>&1 || $DOCKER_BIN network create ${MEDIA_NETWORK:-media-profile-net}
 $DOCKER_BIN rm -f $CONTAINER_NAME >/dev/null 2>&1 || true
-$DOCKER_BIN run -d --name $CONTAINER_NAME --restart unless-stopped \
+$DOCKER_BIN run -d --name $CONTAINER_NAME --network ${MEDIA_NETWORK:-media-profile-net} --restart unless-stopped \
   -p ${MEDIA_PORT}:${MEDIA_PORT} \
   -v '$REMOTE_DIR/config.json:/app/config.json:ro' \
   -v '$REMOTE_DIR/build/scripts:/app/scripts:ro' \

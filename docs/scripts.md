@@ -89,7 +89,7 @@ export const manifest = {
 };
 ```
 
-资源类型只允许 `media`、`performer`、`gallery`、`image`。`media`、`performer` 支持 `search`、`details`、`url`、`fragment`；`gallery`、`image` 支持 `details`、`url`、`fragment`。未知资源、未知操作、空列表和重复操作会导致加载失败。未声明 `capabilities` 的旧脚本按 `media: ["search", "details"]` 处理。
+资源类型只允许 `media`、`performer`、`gallery`、`image`。`media` 支持 `search`、`details`、`url`、`fragment`；`performer` 支持 `search`、`details`、`url`、`fragment` 以及 `works`（分页作品列表）；`gallery`、`image` 支持 `details`、`url`、`fragment`。未知资源、未知操作、空列表和重复操作会导致加载失败。未声明 `capabilities` 的旧脚本按 `media: ["search", "details"]` 处理。
 
 | 能力 | 导出函数 | 输入 |
 | --- | --- | --- |
@@ -101,6 +101,7 @@ export const manifest = {
 | `performer.details` | `performer_details(ctx)` | 同 `details` |
 | `performer.url` | `performer_url(ctx)` | 同 `url` |
 | `performer.fragment` | `performer_fragment(ctx)` | 同 `fragment` |
+| `performer.works` | `performer_works(ctx)` | `{id, page, config}`，返回媒体摘要数组 |
 | `gallery.details` | `gallery_details(ctx)` | 同 `details` |
 | `gallery.url` | `gallery_url(ctx)` | 同 `url` |
 | `gallery.fragment` | `gallery_fragment(ctx)` | 同 `fragment` |
@@ -110,7 +111,7 @@ export const manifest = {
 
 声明的每项能力都必须在模块中导出对应函数，加载和安装时校验；未声明但导出的函数不会被调用。`media`、`performer`、`gallery`、`image` 四种资源类型的输出已分别按各自模型反序列化、校验和序列化（见 [数据契约](schema.md)）；`gallery`、`image` 没有关键词搜索模型，声明 `search` 会在加载时被拒绝。未支持的操作在调用时返回明确的 unsupported 错误，不返回空列表。聚合搜索只调用声明了 `<resource>.search` 且 `default_enabled` 的来源；`gallery`/`image` 没有聚合搜索入口。显式 `sources` 调用未支持操作的来源会直接报错。
 
-`/details/url?source=<id>&url=<url>` 执行 `media.url`，URL 必须是声明域名上的 HTTPS 绝对地址；`POST /fragment` 接收 `{source, title?, catalog_number?, filename?, fingerprint?}`，至少提供一项，执行 `media.fragment`。非影视资源使用同构路由：`/performer/search`、`/performer/details`、`/performer/details/url`、`POST /performer/fragment`，以及 `/gallery/details`、`/gallery/details/url`、`POST /gallery/fragment`、`/image/details`、`/image/details/url`、`POST /image/fragment`；均提供 `/api/v1/...` 别名，查询参数与请求体同上，URL 入口同样只接受声明域名上的 HTTPS 绝对地址。缺少声明能力时返回 400，执行期上游失败仍返回 502。
+`/details/url?source=<id>&url=<url>` 执行 `media.url`，URL 必须是声明域名上的 HTTPS 绝对地址；`POST /fragment` 接收 `{source, title?, catalog_number?, filename?, fingerprint?}`，至少提供一项，执行 `media.fragment`。非影视资源使用同构路由：`/performer/search`、`/performer/details`、`/performer/details/url`、`POST /performer/fragment`、`/performer/works?source=<id>&id=<演员>&page=<n>`，以及 `/gallery/details`、`/gallery/details/url`、`POST /gallery/fragment`、`/image/details`、`/image/details/url`、`POST /image/fragment`；均提供 `/api/v1/...` 别名，查询参数与请求体同上，URL 入口同样只接受声明域名上的 HTTPS 绝对地址。缺少声明能力时返回 400，执行期上游失败仍返回 502。
 
 `weight` 属于来源元数据，不属于 ctx.config。未指定来源的聚合搜索先比较名称匹配度，再按来源 weight 降序；内置 TMDB=100、红果=0，其余默认 50。修改后热加载生效，/scripts 会返回权重。
 
