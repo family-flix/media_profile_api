@@ -5,6 +5,10 @@ function parseResource(value) {
   return RESOURCES.includes(value) ? value : "media";
 }
 
+function worksState() {
+  return { works: [], worksPage: 1, worksLoading: false, worksCompleted: false, worksError: "", worksPageSize: 0 };
+}
+
 export class MediaModel {
   constructor(fetcher = globalThis.fetch.bind(globalThis), initial = "", socketFactory = null) {
     this.fetcher = fetcher;
@@ -25,7 +29,7 @@ export class MediaModel {
       query: null,
       search: { loading: false, error: "", results: [], sources: [], page: 1, completed: false, sourceFilter: [] },
       lookup: { loading: false, error: "" },
-      detail: { open: false, item: null, loading: false, error: "", data: null, seasonIndex: 0, resource: "media" },
+      detail: { open: false, item: null, loading: false, error: "", data: null, seasonIndex: 0, resource: "media", ...worksState() },
     };
     this.initialPage = Number.isInteger(page) && page >= 1 && page <= 50 ? page : 1;
   }
@@ -119,7 +123,9 @@ export class MediaModel {
     this.state.query = null;
     this.state.search = { loading: false, error: "", results: [], sources: [], page: 1, completed: false, sourceFilter: [] };
     this.state.lookup = { loading: false, error: "" };
-    this.state.detail = { open: false, item: null, loading: false, error: "", data: null, seasonIndex: 0, resource: next };
+    this.worksController?.abort();
+    this.worksController = null;
+    this.state.detail = { open: false, item: null, loading: false, error: "", data: null, seasonIndex: 0, resource: next, ...worksState() };
     this.emit("resource");
   }
 
@@ -280,16 +286,24 @@ export class MediaModel {
 
   async openDetails(item, resourceOverride = null) {
     this.detailController?.abort();
+    this.worksController?.abort();
+    this.worksController = null;
     const controller = new AbortController();
     this.detailController = controller;
     const resource = resourceOverride || this.state.query?.resource || this.state.draft.resource;
     const path = resource === "media" ? "/details" : `/${resource}/details`;
-    this.state.detail = { open: true, item, loading: true, error: "", data: null, seasonIndex: 0, resource };
+    this.state.detail = { open: true, item, loading: true, error: "", data: null, seasonIndex: 0, resource, ...worksState() };
     this.emit("detail");
     try {
       const data = await this.request(path, { source: item.source, id: item.id }, controller.signal);
       if (this.detailController !== controller) return;
       this.state.detail.data = data;
+      if (resource === "performer") {
+        const works = Array.isArray(data.works) ? data.works : [];
+        this.state.detail.works = works;
+        this.state.detail.worksPageSize = works.length;
+        this.state.detail.worksCompleted = works.length === 0;
+      }
       const firstRegularSeason = data.seasons?.findIndex(season => season.season_number !== 0) ?? -1;
       this.state.detail.seasonIndex = Math.max(0, firstRegularSeason);
     } catch (error) {
@@ -337,7 +351,7 @@ export class MediaModel {
     this.lookupController = controller;
     this.closeDetails();
     this.state.lookup = { loading: true, error: "" };
-    this.state.detail = { open: true, item: { source, id: "" }, loading: true, error: "", data: null, seasonIndex: 0, resource };
+    this.state.detail = { open: true, item: { source, id: "" }, loading: true, error: "", data: null, seasonIndex: 0, resource, ...worksState() };
     this.emit("lookup");
     this.emit("detail");
     try {
@@ -360,8 +374,56 @@ export class MediaModel {
   closeDetails() {
     this.detailController?.abort();
     this.detailController = null;
+    this.worksController?.abort();
+    this.worksController = null;
+    this.state.detail.worksLoading = false;
     this.state.detail.open = false;
     this.emit("detail");
+  }
+
+  /// Loads the next page of a performer's works. The inline `works` returned by
+  /// performer/details is page 1; further pages come from performer/works. The
+  /// service does not report totals, so a short (or empty) page ends paging.
+  async loadMoreWorks() {
+    const detail = this.state.detail;
+    if (!detail.open || detail.resource !== "performer" || detail.loading ||
+        detail.worksLoading || detail.worksCompleted) return;
+    const item = detail.data || detail.item || {};
+    const source = item.source;
+    const id = item.id;
+    if (!source || !id) return;
+    const page = detail.worksPage + 1;
+    if (page > 50) {
+      detail.worksCompleted = true;
+      this.emit("detail");
+      return;
+    }
+    const controller = new AbortController();
+    this.worksController = controller;
+    detail.worksLoading = true;
+    detail.worksError = "";
+    this.emit("detail");
+    try {
+      const data = await this.request("/performer/works", { source, id, page: String(page) }, controller.signal);
+      if (this.worksController !== controller) return;
+      const results = Array.isArray(data.results) ? data.results : [];
+      const seen = new Set(detail.works.map(work => `${work.source}\u0000${work.id}`));
+      const fresh = results.filter(work => !seen.has(`${work.source}\u0000${work.id}`));
+      detail.works = [...detail.works, ...fresh];
+      detail.worksPage = page;
+      const pageSize = detail.worksPageSize || results.length;
+      if (!detail.worksPageSize) detail.worksPageSize = results.length;
+      detail.worksCompleted = results.length === 0 || (pageSize > 0 && results.length < pageSize);
+    } catch (error) {
+      if (this.worksController !== controller) return;
+      detail.worksError = error.message;
+    } finally {
+      if (this.worksController === controller) {
+        this.worksController = null;
+        detail.worksLoading = false;
+        this.emit("detail");
+      }
+    }
   }
 
   setSeason(index) {

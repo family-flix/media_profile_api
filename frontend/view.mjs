@@ -61,6 +61,28 @@ export class MediaView {
     return Boolean(script?.capabilities?.performer?.includes("details"));
   }
 
+  performerWorksSupported(source) {
+    const script = this.model.state.scripts.find(entry => entry.id === source);
+    return Boolean(script?.capabilities?.performer?.includes("works"));
+  }
+
+  disconnectWorksObserver() {
+    this.worksObserver?.disconnect();
+    this.worksObserver = null;
+  }
+
+  observeWorksMore(sentinel) {
+    if (!sentinel || typeof IntersectionObserver !== "function") return;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      if (this.worksObserver === observer) this.worksObserver = null;
+      this.model.loadMoreWorks();
+    }, { rootMargin: "240px 0px" });
+    this.worksObserver = observer;
+    observer.observe(sentinel);
+  }
+
   bind() {
     const refs = this.refs;
     refs["search-form"].addEventListener("submit", event => {
@@ -331,7 +353,7 @@ export class MediaView {
     const poster = node("span", "result-poster", null, { class: "poster-wrap" });
     poster.append(image(posterOf(item), "result-poster-image"));
     if (item.vote_average != null) poster.append(node("span", "result-score", Number(item.vote_average).toFixed(1), { class: "score" }));
-    card.append(poster, node("span", "result-title", name, { class: "card-title", title: name }), node("span", "result-metadata", [date(item)?.slice(0, 4), kind, item.adult ? "成人" : ""].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "result-id", `ID ${item.id}`, { class: "card-id", title: item.id }), node("span", "result-source", this.sourceName(item.source), { class: "card-source" }));
+    card.append(poster, node("span", "result-title", name, { class: "card-title", title: name }), node("span", "result-metadata", [date(item), kind, item.adult ? "成人" : ""].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "result-id", `ID ${item.id}`, { class: "card-id", title: item.id }), node("span", "result-source", this.sourceName(item.source), { class: "card-source" }));
     return card;
   }
 
@@ -346,6 +368,7 @@ export class MediaView {
   renderDetail(state) {
     const detail = state.detail;
     const target = this.refs.detail;
+    this.disconnectWorksObserver();
     target.setAttribute("aria-busy", String(detail.loading));
     target.replaceChildren();
     if (!detail.open) {
@@ -473,6 +496,7 @@ export class MediaView {
     const detail = state.detail;
     const target = this.refs.detail;
     const item = detail.data || detail.item || {};
+    let worksSentinel = null;
     const layout = node("div", "detail-layout", null, { class: "detail-layout" });
     const poster = node("div", "detail-poster", null, { class: "detail-poster poster-wrap" });
     poster.append(image(posterOf(item), "detail-poster-image", resource === "performer" ? [...title(item)][0] : "▤"));
@@ -511,8 +535,8 @@ export class MediaView {
         for (const url of item.urls) linkList.append(link(url, "detail-external-link", url, "detail-external-link"));
         body.append(linkList);
       }
-      const works = item.works || [];
-      if (works.length) {
+      const works = detail.works || [];
+      if (works.length || detail.worksLoading || detail.worksError) {
         body.append(node("h3", "works-heading", "关联作品", { class: "detail-subheading" }));
         const grid = node("div", "works-grid", null, { class: "works-grid" });
         for (const work of works) {
@@ -520,11 +544,27 @@ export class MediaView {
           const card = node("button", "work-card", null, { type: "button", class: "media-card work-card", "aria-label": `查看《${name}》详情，${this.sourceName(work.source)}` });
           const poster = node("span", "work-poster", null, { class: "poster-wrap" });
           poster.append(image(posterOf(work), "work-poster-image"));
-          card.append(poster, node("span", "work-title", name, { class: "card-title", title: name }), node("span", "work-metadata", [date(work)?.slice(0, 4), work.catalog_number].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "work-id", `ID ${work.id}`, { class: "card-id", title: work.id }));
+          card.append(poster, node("span", "work-title", name, { class: "card-title", title: name }), node("span", "work-metadata", [date(work), work.catalog_number].filter(Boolean).join(" / "), { class: "card-meta" }), node("span", "work-id", `ID ${work.id}`, { class: "card-id", title: work.id }));
           card.addEventListener("click", () => this.model.openDetails(work, "media"));
           grid.append(card);
         }
         body.append(grid);
+        if (detail.worksError) {
+          const message = node("p", "works-error", errorText(detail.worksError), { class: "message", role: "alert" });
+          const retry = node("button", "works-retry", "重试", { type: "button", class: "text-button" });
+          retry.addEventListener("click", () => this.model.loadMoreWorks());
+          message.append(retry);
+          body.append(message);
+        } else if (detail.worksLoading) {
+          const loading = node("p", "works-loading", "正在加载更多作品…", { class: "works-status", role: "status" });
+          loading.prepend(node("span", "works-loading-spinner", null, { class: "loading-dot", "aria-hidden": "true" }));
+          body.append(loading);
+        } else if (!detail.worksCompleted && this.performerWorksSupported(item.source)) {
+          const more = node("button", "works-more", "加载更多作品", { type: "button", class: "text-button", title: "滚动到底部自动加载" });
+          more.addEventListener("click", () => this.model.loadMoreWorks());
+          worksSentinel = more;
+          body.append(more);
+        }
       }
     } else {
       if (item.tags?.length) {
@@ -553,6 +593,7 @@ export class MediaView {
     content.append(body);
     layout.append(poster, content);
     target.append(layout);
+    if (worksSentinel) this.observeWorksMore(worksSentinel);
     if (detail.loading && matchMedia("(max-width: 700px)").matches) target.scrollIntoView({ block: "start" });
   }
 

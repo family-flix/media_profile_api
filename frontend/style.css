@@ -137,6 +137,8 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .detail-links { display: flex; gap: 18px; margin-top: 22px; font-size: 12px; align-items: center; flex-wrap: wrap; }
 .works-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 16px 12px; }
 .works-grid .media-card { flex: initial; }
+.works-status { display: flex; align-items: center; justify-content: center; margin: 18px 0 0; color: var(--muted); font-size: 12px; }
+.works-more { display: block; margin: 18px auto 0; color: var(--muted); font-size: 12px; }
 .detail-poster-zoomable { cursor: zoom-in; }
 .detail-poster-zoomable.is-open { cursor: zoom-out; }
 .detail-poster-zoomable:hover { box-shadow: 0 5px 16px #1f3e3e23; }

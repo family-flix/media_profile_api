@@ -371,3 +371,95 @@ test("toggling a popup source refreshes the displayed results without searching 
   assert.deepEqual(model.filteredResults().map(({ item }) => item.id), ["a1", "b1"]);
   assert.equal(calls, 1);
 });
+
+const worksPage = ids => ids.map(id => ({ id, source: "r18dev", name: `Work ${id}`, release_date: "2024-01-02" }));
+
+test("performer details keep inline works and load further pages on demand", async () => {
+  const calls = [];
+  const model = new MediaModel(async url => {
+    const parsed = new URL(url, "http://localhost");
+    calls.push(parsed);
+    if (parsed.pathname === "/performer/details") {
+      return reply({ id: "a1", source: "r18dev", name: "Actor", works: worksPage(["w1", "w2"]) });
+    }
+    const page = parsed.searchParams.get("page");
+    if (page === "2") return reply({ page: 2, results: worksPage(["w2", "w3"]) });
+    return reply({ page: 3, results: worksPage(["w4"]) });
+  });
+  model.setResource("performer");
+  await model.openDetails({ source: "r18dev", id: "a1", name: "Actor" });
+  assert.deepEqual(model.state.detail.works.map(work => work.id), ["w1", "w2"]);
+  assert.equal(model.state.detail.worksCompleted, false);
+  await model.loadMoreWorks();
+  const worksCall = calls.at(-1);
+  assert.equal(worksCall.pathname, "/performer/works");
+  assert.equal(worksCall.searchParams.get("source"), "r18dev");
+  assert.equal(worksCall.searchParams.get("id"), "a1");
+  assert.equal(worksCall.searchParams.get("page"), "2");
+  assert.deepEqual(model.state.detail.works.map(work => work.id), ["w1", "w2", "w3"]);
+  assert.equal(model.state.detail.worksPage, 2);
+  assert.equal(model.state.detail.worksCompleted, false);
+  await model.loadMoreWorks();
+  assert.equal(calls.at(-1).searchParams.get("page"), "3");
+  assert.deepEqual(model.state.detail.works.map(work => work.id), ["w1", "w2", "w3", "w4"]);
+  assert.equal(model.state.detail.worksCompleted, true);
+  const count = calls.length;
+  await model.loadMoreWorks();
+  assert.equal(calls.length, count);
+});
+
+test("loadMoreWorks skips overlapping calls and completes on an empty page", async () => {
+  let pending;
+  let worksCalls = 0;
+  const model = new MediaModel((url, options) => {
+    const parsed = new URL(url, "http://localhost");
+    if (parsed.pathname === "/performer/details") {
+      return Promise.resolve(reply({ id: "a1", source: "r18dev", works: worksPage(["w1"]) }));
+    }
+    worksCalls += 1;
+    return new Promise(resolve => { pending = { resolve, parsed, options }; });
+  });
+  model.setResource("performer");
+  await model.openDetails({ source: "r18dev", id: "a1" });
+  const first = model.loadMoreWorks();
+  assert.equal(model.state.detail.worksLoading, true);
+  await model.loadMoreWorks();
+  assert.equal(worksCalls, 1);
+  pending.resolve(reply({ page: 2, results: [] }));
+  await first;
+  assert.equal(model.state.detail.worksLoading, false);
+  assert.equal(model.state.detail.worksCompleted, true);
+  assert.deepEqual(model.state.detail.works.map(work => work.id), ["w1"]);
+  await model.loadMoreWorks();
+  assert.equal(worksCalls, 1);
+});
+
+test("loadMoreWorks surfaces errors for retry and ignores late pages after closing", async () => {
+  const pending = [];
+  let worksCalls = 0;
+  const model = new MediaModel((url, options) => {
+    const parsed = new URL(url, "http://localhost");
+    if (parsed.pathname === "/performer/details") {
+      return Promise.resolve(reply({ id: "a1", source: "r18dev", works: worksPage(["w1"]) }));
+    }
+    worksCalls += 1;
+    return new Promise(resolve => pending.push({ resolve, parsed, options }));
+  });
+  model.setResource("performer");
+  await model.openDetails({ source: "r18dev", id: "a1" });
+  const failed = model.loadMoreWorks();
+  pending.shift().resolve(reply(null, 500, 1, "upstream failed"));
+  await failed;
+  assert.equal(model.state.detail.worksError, "upstream failed");
+  assert.equal(model.state.detail.worksLoading, false);
+  const retried = model.loadMoreWorks();
+  assert.equal(model.state.detail.worksError, "");
+  assert.equal(model.state.detail.worksLoading, true);
+  assert.equal(worksCalls, 2);
+  model.closeDetails();
+  pending.shift().resolve(reply({ page: 2, results: worksPage(["w2", "w3"]) }));
+  await retried;
+  assert.deepEqual(model.state.detail.works.map(work => work.id), ["w1"]);
+  assert.equal(model.state.detail.worksPage, 1);
+  assert.equal(model.state.detail.worksLoading, false);
+});
