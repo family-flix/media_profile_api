@@ -42,6 +42,10 @@ docker compose up --build
 - 使用 Compose 时把 `config.json` 的 `sql_database_url` 指向内置库：`postgres://postgres:postgres@r18db:5432/r18?sslmode=disable`（账号/密码可用 `R18DB_USER`/`R18DB_PASSWORD` 覆盖）。宿主机直接运行 API 时改用 `127.0.0.1:5433`。
 - 容器内无法访问宿主机 `localhost`；需要其它数据库或定时预热时，直接在挂载的 `config.json` 里填写容器可达地址（如 macOS 用 `host.docker.internal`，Linux 用 `172.17.0.1` 或 `extra_hosts`），对应字段为 `sql_database_url` 与 `clearance_warm_file`。
 
+### 部署到 NAS（Docker 容器）
+
+`deploy.sh` 会交叉编译 Linux 静态二进制、把 `scripts/` 和二进制上传到 NAS 的 `$NAS_DIR`，在 NAS 上用 Docker 构建 `media-profile-api:local` 镜像并重启容器，最后通过 `GET /health` 检查。`.env` 中配置 `NAS_HOST`、`NAS_PORT`（默认 22）、`NAS_DIR`，可选 `NAS_SSH_KEY`/`NAS_SUDO_PASSWORD`（未设置时交互输入 sudo 密码）。NAS 上需预先放置 `$NAS_DIR/config.json`（容器挂载为 `/app/config.json`，建议 `scripts_dir` 为 `/app/scripts`、`image_cache_dir` 为 `/data/images`）；`$NAS_DIR/build/scripts` 只读挂载到 `/app/scripts`，更新脚本无需重建镜像。NAS 上没有 sandbrowser/PostgreSQL 时把 `sandbrowser.url` 与 `sql_database_url` 留空即可（相关来源不可用，其余 630 个脚本照常加载）。
+
 ## 前端页面
 
 服务启动后访问 **http://127.0.0.1:3201/**，旧地址 `/profile/home/index` 同样可用。页面布局参考原版的[电影资料](e1.png)和[剧集资料](e2.png)：上方搜索与横排海报，下方展示选中作品的简介、演职员和分集。
